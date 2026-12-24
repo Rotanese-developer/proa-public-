@@ -1,0 +1,54 @@
+# Proa's background assistant. This file belongs in your PRIVATE repository.
+# GitHub runs it on a timer, so it works while Proa is closed and your phone is off.
+name: Proa assistant
+
+on:
+  schedule:
+    # GitHub's clock is UTC. These hours are 6:07 AM to 8:47 PM in Guam and Saipan (UTC+10).
+    # Minutes 7, 27 and 47 avoid the busy start of the hour, when GitHub runs things late.
+    - cron: '7,27,47 20-23 * * *'
+    - cron: '7,27,47 0-10 * * *'
+  push:
+    paths: ['push/test.json']   # the "Send a test alert" button in Proa
+  workflow_dispatch:            # lets you start it by hand from the Actions tab
+
+env:
+  PROA_CODE: proa-public-               # the name of your public repository with Proa's code
+
+permissions:
+  contents: write               # to note which alerts were sent
+
+concurrency:
+  group: proa-assistant
+  cancel-in-progress: false
+
+jobs:
+  assist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Get your private data
+        uses: actions/checkout@v4
+        with:
+          path: data
+      - name: Get Proa's code (public, holds no data)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/${{ env.PROA_CODE }}
+          path: proa
+          persist-credentials: false
+      - name: Check what needs you and send it
+        run: node proa/assistant/run.mjs data
+      - name: Save what was sent
+        working-directory: data
+        run: |
+          git config user.name "proa-assistant"
+          git config user.email "proa-assistant@users.noreply.github.com"
+          for f in push reports; do if [ -d "$f" ]; then git add -A "$f"; fi; done
+          if git diff --cached --quiet; then echo "Nothing to save."; exit 0; fi
+          git commit -q -m "Assistant: alerts sent"
+          for i in 1 2 3 4 5; do
+            git push -q && exit 0
+            git pull -q --rebase
+          done
+          echo "Could not save after 5 tries." && exit 1

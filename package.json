@@ -1,0 +1,14 @@
+{
+  "name": "proa",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Proa: a personal follow-through assistant. Works offline on an iPhone Home Screen. No dependencies.",
+  "scripts": {
+    "start": "node tests/helpers/serve.mjs 8080",
+    "test": "node --test tests/unit/*.test.mjs",
+    "e2e": "node --test --test-concurrency=1 tests/e2e/*.test.mjs",
+    "stamp": "node tools/stamp-sw.mjs"
+  },
+  "engines": { "node": ">=22" }
+}
