@@ -1,7 +1,7 @@
 // Keeps a copy of the app itself on the phone, so Proa opens with no internet.
 // Your tasks are not kept here; they live in the phone's own storage (see js/db.js).
 // The next two lines are written by tools/stamp-sw.mjs. Do not edit them by hand.
-const VERSION = '0a9ef583bae6';
+const VERSION = '185bcaace79b';
 const FILES = ["./","./css/app.css","./icons/icon-180.png","./icons/icon-192.png","./icons/icon-512.png","./icons/icon.svg","./index.html","./js/actions.js","./js/coach.js","./js/core/alerts.js","./js/core/blockers.js","./js/core/checkup.js","./js/core/inbox.js","./js/core/llm.js","./js/core/log.js","./js/core/parse.js","./js/core/rules.js","./js/db.js","./js/flows.js","./js/focus.js","./js/main.js","./js/push.js","./js/send.js","./js/settings.js","./js/store.js","./js/sync.js","./js/ui.js","./js/why.js","./manifest.webmanifest"];
 
 const CACHE = 'proa-' + VERSION;

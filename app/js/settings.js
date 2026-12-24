@@ -6,7 +6,7 @@ import { toMin, fmtTime } from './core/parse.js';
 import { taskAlerts, dailyAlerts } from './core/alerts.js';
 import { PROVIDERS, listModels } from './core/llm.js';
 import { esc, toast, openSheet, closeSheet, sheetKind, copyText, dayLabel, isPhoneApp, isIPhone, pl } from './ui.js';
-import { connect, disconnect, syncNow, status, onStatus, DATA_REPO } from './sync.js';
+import { connect, disconnect, syncNow, checkSaving, status, onStatus, DATA_REPO } from './sync.js';
 import { canPush, turnOn, turnOff, sendTest } from './push.js';
 import { sendReminders, saveFile } from './send.js';
 import { loadAi, context } from './coach.js';
@@ -82,7 +82,8 @@ async function githubSheet() {
   const owner = c?.owner || guess;
   const link = `https://github.com/settings/personal-access-tokens/new?name=Proa&description=${encodeURIComponent('Lets Proa on my phone save to my private repository')}&contents=write${owner ? '&target_name=' + encodeURIComponent(owner) : ''}`;
   const b = openSheet('Private backup and sync', c ? `<div class="tot" id="g-st"></div><p class="hint" style="margin-top:10px">${esc(c.owner)}/${esc(c.repo)}, private. Changes made offline wait here and go up by themselves next time Proa is open with internet.</p>
-      <div class="foot"><button class="btn" id="g-now">Save now</button></div><div class="foot"><button class="ghost" id="g-new">Change the token</button><button class="ghost danger" id="g-off">Disconnect</button></div><div class="foot">${BACK}</div>` : form(), 'github');
+      <ul class="guide" id="g-res" role="status" hidden></ul>
+      <div class="foot"><button class="btn" id="g-now">Save now</button><button class="ghost" id="g-check">Check saving</button></div><div class="foot"><button class="ghost" id="g-new">Change the token</button><button class="ghost danger" id="g-off">Disconnect</button></div><div class="foot">${BACK}</div>` : form(), 'github');
   back(b);
   function form() {
     return `<p>Proa saves every change to a private GitHub repository that only you can open. That is also what lets your background assistant work while Proa is closed.</p>
@@ -106,6 +107,13 @@ async function githubSheet() {
   const show = () => { const el = b.querySelector('#g-st'); if (el) el.textContent = status.text + (status.waiting ? ` ${pl(status.waiting, 'change')} waiting.` : ''); };
   show(); onStatus(show);
   b.querySelector('#g-now').onclick = () => syncNow();
+  b.querySelector('#g-check').onclick = async (e) => {
+    const btn = e.target, out = b.querySelector('#g-res'), paint = (rows, end = '') => { out.innerHTML = rows.map((r) => `<li>${r.ok ? '✓' : '✗'} ${esc(r.text)}</li>`).join('') + end; };
+    btn.disabled = true; btn.textContent = 'Checking…'; out.hidden = false; out.classList.remove('done'); paint([], '<li>Checking…</li>');
+    const r = await checkSaving((rows) => paint(rows, '<li>Checking…</li>'));
+    paint(r.rows, r.ok ? '<li><b>Saving works.</b></li>' : ''); out.classList.add('done');
+    btn.disabled = false; btn.textContent = 'Check saving';
+  };
   b.querySelector('#g-new').onclick = () => { b.innerHTML = form(); back(b); wire(); };
   b.querySelector('#g-off').onclick = async () => { await disconnect(); settings(); toast('Disconnected. Your tasks are still on this phone and in the repository.'); };
 }

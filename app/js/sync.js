@@ -171,7 +171,7 @@ export async function syncOnce(gh) {
   return { sent: waiting.length };
 }
 
-let running = null, again = false, timer = null, tries = 0;
+let running = null, again = false, timer = null, tries = 0, lastKind = '';
 /** These need you to change something, so trying again by itself would not help. */
 const NEEDS_YOU = ['auth', 'notfound', 'public'];
 const NEXT_TRY = [5000, 15000, 45000, 120000, 300000];
@@ -187,12 +187,13 @@ export async function syncNow() {
     for (let i = 0; ; i++) {
       try {
         await syncOnce(github(cfg));
-        tries = 0;
+        tries = 0; lastKind = '';
         await count();
         say({ state: 'ok', text: 'Backed up to your private repository.', at: Date.now() });
         return;
       } catch (e) {
         if (e.kind === 'race' && i < 4) { await new Promise((r) => setTimeout(r, 300 + Math.random() * 700 * (i + 1))); continue; }
+        lastKind = e.kind || 'other';
         const passing = ['network', 'slow', 'busy', 'race'].includes(e.kind);
         await count().catch(() => {}); // the storage itself may be what failed
         say({ state: passing ? 'waiting' : 'error', text: e instanceof SyncError ? e.message : 'Something went wrong while saving to GitHub. Your changes are safe on this phone.' });
@@ -228,4 +229,49 @@ export async function connect(cfg) {
   await syncNow();
   return info;
 }
+
+/**
+ * Prove that saving works on this phone, with this token: write a small file to the repository,
+ * read it back, and compare the whole history. Returns { ok, rows: [{ ok, text }] }.
+ */
+export async function checkSaving(show = () => {}) {
+  const rows = [], add = (ok, text) => { rows.push({ ok, text }); show(rows); return ok; };
+  try {
+    const cfg = await db.kvGet('github'), stamp = new Date().toISOString();
+    await db.kvSet('save-check', stamp);
+    if (!add(await flush() && (await db.kvGet('save-check')) === stamp, 'This phone stores what you type.')) return { ok: false, rows };
+    if (!navigator.onLine) { add(false, 'No internet right now, so GitHub could not be checked. Your changes are safe on this phone.'); return { ok: false, rows }; }
+    const gh = github(cfg), info = await gh.info();
+    if (!add(!!info.private, info.private ? 'GitHub answers, and the repository is private.' : 'The repository is public. Make it private, so nobody else can read your tasks.')) return { ok: false, rows };
+
+    const path = 'state/save-check.json', content = JSON.stringify({ checked: stamp, device: deviceId() }) + '\n';
+    queueFile(path, content);
+    for (let i = 0; i < 3 && extra.get(path) === content; i++) { await syncNow(); if (NEEDS_YOU.includes(lastKind)) break; }
+    if (extra.get(path) === content) { add(false, status.text); return { ok: false, rows }; }
+    const { files } = await gh.files(await gh.head());
+    const back = files.has(path) ? await gh.text(files.get(path)) : '';
+    if (!add(back === content, back === content ? 'A test file went to GitHub and came back exactly the same.' : 'The test file did not come back the same.')) return { ok: false, rows };
+
+    // Every line of the history on this phone must also be in the repository.
+    const byPath = new Map();
+    for (const e of await db.allEvents()) { const k = eventPath(e); byPath.set(k, [...(byPath.get(k) || []), e]); }
+    const lost = []; let total = 0;
+    for (const [k, list] of byPath) {
+      total += list.length;
+      if (files.get(k) === await blobSha(toLines(list))) continue;
+      const there = new Set(files.has(k) ? fromLines(await gh.text(files.get(k))).events.map((e) => e.id) : []);
+      lost.push(...list.filter((e) => !there.has(e.id) && !e.p)); // p: changed a moment ago and already on its way
+    }
+    if (!lost.length) add(true, `All ${total} entries of your history are on GitHub.`);
+    else {
+      await db.putEvents(lost.map((e) => ({ ...e, p: 1 })));
+      await syncNow();
+      add(false, `${lost.length} of ${total} entries were missing on GitHub. ${status.state === 'ok' ? 'Proa has sent them again. Run the check once more to be sure.' : 'Proa will send them again.'}`);
+    }
+  } catch (e) {
+    add(false, e instanceof SyncError ? e.message : 'The check stopped: ' + (e?.message || e));
+  }
+  return { ok: rows.every((r) => r.ok), rows };
+}
+
 export const disconnect = async () => { await db.kvSet('github', undefined); await db.kvSet('sync', undefined); await syncNow(); };

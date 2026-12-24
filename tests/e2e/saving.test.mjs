@@ -78,3 +78,34 @@ test('storage refuses for a while: the change is kept and written later, not dro
   await p.page.evaluate(() => { window.full = false; }); await p.add('Room again');
   await until(async () => { await p.wait(5000); return has(gh, 'Room again') && has(gh, 'No room'); }, 'both changes', 20);
 });
+
+// ---- the "Check saving" button ----
+const check = async (p) => {
+  await p.page.click('#b-set'); await p.page.click('[data-o=github]'); await p.page.click('#g-check');
+  await until(async () => { await p.wait(300); return p.page.locator('#g-res.done').count(); }, 'the result of the check', 80);
+  return p.page.locator('#g-res').innerText();
+};
+test('Check saving: proves a real save by reading it back and counting the whole history', async () => {
+  const { gh, p } = await ready(); await p.add('Håfa adai 🌺 “quotes”'); await p.wait(300);
+  const text = await check(p);
+  assert.match(text, /Saving works/); assert.match(text, /came back exactly the same/); assert.match(text, /All \d+ entries/); assert.doesNotMatch(text, /✗/);
+  assert.ok(gh.read('state/save-check.json')); assert.ok(has(gh, 'Håfa adai 🌺'));
+  assert.equal(JSON.parse(gh.read('state/open-tasks.json')).tasks.length, 2, 'the check adds no task');
+});
+test('Check saving: an expired token and a read-only token are named as the cause', async () => {
+  const { gh, p } = await ready(); gh.token = 'renewed';
+  assert.match(await check(p), /✗[\s\S]*token[\s\S]*expired/i); await p.page.click('#sh-x');
+  gh.token = 'good'; const real = gh.handle.bind(gh); gh.handle = (m, ...a) => (m === 'GET' ? real(m, ...a) : { status: 403, body: { message: 'Resource not accessible by personal access token' } });
+  const text = await check(p); assert.match(text, /✗[\s\S]*Read and write/); assert.doesNotMatch(text, /Saving works/);
+});
+test('Check saving: notices history that is missing on GitHub, and puts it back', async () => {
+  const { gh, p } = await ready(); const f = [...gh.files.keys()].find((x) => x.startsWith('events/'));
+  gh.write({ [f]: gh.read(f).trim().split('\n').slice(0, 1).join('\n') + '\n' }); // someone cut the file short on GitHub
+  const text = await check(p);
+  assert.match(text, /1 of \d+ entries were missing[\s\S]*sent them again/); assert.ok(has(gh, 'First'), 'the missing line is back');
+  await p.page.click('#sh-x'); assert.match(await check(p), /Saving works/);
+});
+test('Check saving with no internet: says so, and does not call it broken', async () => {
+  const { p } = await ready(); await p.context.setOffline(true);
+  assert.match(await check(p), /internet[\s\S]*safe on this phone/i);
+});
