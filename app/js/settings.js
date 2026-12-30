@@ -5,31 +5,32 @@ import * as db from './db.js';
 import { toMin, fmtTime } from './core/parse.js';
 import { taskAlerts, dailyAlerts } from './core/alerts.js';
 import { PROVIDERS, listModels } from './core/llm.js';
-import { esc, toast, openSheet, closeSheet, sheetKind, copyText, dayLabel, isPhoneApp, isIPhone, pl } from './ui.js';
+import { esc, toast, openSheet, closeSheet, sheetKind, copyText, dayLabel, isPhoneApp, isIPhone, pl, isWindows } from './ui.js';
 import { connect, disconnect, syncNow, checkSaving, status, onStatus, DATA_REPO } from './sync.js';
 import { canPush, turnOn, turnOff, sendTest } from './push.js';
-import { sendReminders, saveFile } from './send.js';
+import { sendReminders, remindersVia, saveFile } from './send.js';
 import { loadAi, context } from './coach.js';
+import { MODEL } from './handoff.js';
 import { archive } from './flows.js';
 
 const ago = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? pl(m, 'minute') + ' ago' : m < 1440 ? pl(Math.round(m / 60), 'hour') + ' ago' : pl(Math.round(m / 1440), 'day') + ' ago'; };
 
 export async function settings() {
-  const [gh, alerts, sc, ai] = await Promise.all([db.kvGet('github'), db.kvGet('alerts'), db.kvGet('shortcut'), db.kvGet('ai')]);
+  const [gh, alerts, sc, ai] = await Promise.all([db.kvGet('github'), db.kvGet('alerts'), remindersVia(), db.kvGet('ai')]);
   const s = S.settings;
   const item = (k, l, d, v) => `<button class="set" data-o="${k}"><span>${l}<small>${esc(d)}</small></span><i>${esc(v || '')} ›</i></button>`;
   const b = openSheet('Settings', `
     ${item('day', 'Your day and alert hours', `Day ${fmtTime(s.start)} to ${fmtTime(s.end)}. Alerts ${fmtTime(s.alertFrom)} to ${fmtTime(s.alertTo)}.`)}
     ${item('github', 'Private backup and sync', gh ? `${gh.owner}/${gh.repo}. ${status.waiting ? pl(status.waiting, 'change') + ' waiting.' : status.at ? 'Saved ' + ago(status.at) + '.' : ''}` : 'Not connected. Your tasks are only on this phone.', gh ? 'On' : 'Off')}
-    ${item('alerts', 'Alerts when Proa is closed', alerts?.on ? 'Sent by your background assistant. Needs internet.' : 'Deadlines, urgent things, must-dos and anything with a time.', alerts?.on ? 'On' : 'Off')}
-    ${item('reminders', 'Alerts with no internet', sc ? 'Through Apple Reminders. Tap to update them.' : 'Hands your alerts to Apple Reminders on this phone.', sc ? 'On' : 'Off')}
+    ${item('alerts', 'Alerts when Proa is closed', alerts?.on ? 'Can arrive hours late. For deadlines, also use Alerts with no internet.' : 'Deadlines, urgent things, must-dos and anything with a time.', alerts?.on ? 'On' : 'Off')}
+    ${item('reminders', 'Alerts with no internet', sc ? 'Through Apple Reminders. Tap to update them.' : 'Your iPhone keeps the alerts itself, so they ring on time.', sc ? 'On' : 'Off')}
     ${item('upcoming', 'What will be sent next', 'See every alert before it happens')}
-    ${item('ai', 'AI coach', ai?.key ? `${PROVIDERS[ai.provider]?.name}. Your own key.` : 'The built-in coach works without it.', ai?.key ? 'On' : 'Off')}
+    ${item('ai', 'AI coach', ai?.key ? `${PROVIDERS[ai.provider]?.name}. Your own key.` : 'Uses your Claude plan. No key to buy.', 'On')}
     ${item('apps', 'Connect other apps', 'Email, Apple Notes, Mindloft, Claude, the share sheet')}
     ${item('history', 'History', 'Everything finished or let go. Nothing is ever deleted.')}
     ${item('backup', 'Backup and restore', `${pl(eventCount(), 'entry', 'entries')} in your history. Also brings in your tasks from the first Proa.`)}
     <p class="hint" style="margin-top:16px">Proa 2. Works offline. No tracking and no ads.</p>`, 'settings');
-  const go = { day: daySheet, github: githubSheet, alerts: alertsSheet, reminders: () => (sc ? remindersSheet() : shortcutGuide('reminders')), upcoming, ai: aiSheet, apps, history: archive, backup };
+  const go = { day: daySheet, github: githubSheet, alerts: alertsSheet, reminders: remindersSheet, upcoming, ai: aiSheet, apps, history: archive, backup };
   b.onclick = (e) => { const k = e.target.closest('[data-o]')?.dataset.o; if (k) go[k](); };
 }
 const back = (b) => { const x = b.querySelector('#s-back'); if (x) x.onclick = settings; };
@@ -146,13 +147,24 @@ function upcoming() {
 
 // ---- Apple Shortcuts guides ---------------------------------------------------------------------
 
-function remindersSheet() {
-  const b = openSheet('Alerts with no internet', `<p>Sends your alerts for the next 14 days to the <b>Proa</b> list in Apple Reminders. They ring with no internet and Proa closed.</p>
-    <p class="hint">Each time, the Shortcut replaces what is in that list, so there are never doubles. Do this after you plan, or once a week.</p>
-    <div class="foot"><button class="btn" id="r-go">Update Apple Reminders</button></div><div class="foot"><button class="ghost" id="r-how">Show the setup again</button>${BACK}</div>`, 'reminders');
+export async function remindersSheet() {
+  if (isWindows()) {
+    back(openSheet('Alerts with no internet', `<p>These live in Apple Reminders, so set them up from Proa <b>on your iPhone</b>. Your tasks are the same on both once the private backup is connected.</p><div class="foot">${BACK}</div>`, 'reminders'));
+    return;
+  }
+  const via = await remindersVia();
+  const b = openSheet('Alerts with no internet', `<p>Puts your alerts for the next 14 days in Apple Reminders. Your iPhone then rings by itself, on time, with no internet and Proa closed.</p>
+    <p><b>Once, before the first time:</b> in Apple’s Reminders app, tap <b>Add List</b> and name it <b>Proa</b>. Keep your own reminders in other lists, because Proa replaces everything in this one.</p>
+    <div class="foot"><button class="btn" id="r-claude">${via === 'claude' ? 'Update with Claude' : 'Let Claude add them'}</button></div>
+    <p class="hint">No other setup. Uses your Claude plan, and needs internet only while Claude adds them.</p>
+    <p class="hint">Do this after you plan, or when Proa says some alerts changed.</p>
+    <details ${via === 'shortcut' ? 'open' : ''}><summary>Or use an Apple Shortcut</summary><p class="hint">About 5 minutes to build once. After that it’s one tap and never needs internet.</p>
+      <div class="foot">${via === 'shortcut' ? '<button class="btn" id="r-go">Update with the Shortcut</button>' : ''}<button class="ghost" id="r-how">Show me how to build it</button></div></details>
+    <div class="foot">${BACK}</div>`, 'reminders');
   back(b);
-  b.querySelector('#r-go').onclick = () => { closeSheet(); sendReminders(); };
+  b.querySelector('#r-claude').onclick = () => sendReminders('claude');
   b.querySelector('#r-how').onclick = () => shortcutGuide('reminders');
+  if (via === 'shortcut') b.querySelector('#r-go').onclick = () => { closeSheet(); sendReminders('shortcut'); };
 }
 
 const GUIDES = {
@@ -166,7 +178,7 @@ export function shortcutGuide(kind) {
   const g = GUIDES[kind];
   const b = openSheet(g.title, `<p>${g.intro}</p><ol class="guide">${g.steps.map((s) => `<li>${s}</li>`).join('')}</ol><div class="foot"><button class="btn" id="q-ok">I made it</button>${BACK}</div>`, 'guide');
   back(b);
-  b.querySelector('#q-ok').onclick = async () => { await db.kvSet(g.key, true); if (kind === 'reminders') remindersSheet(); else { closeSheet(); toast('Ready. Use “Send to another app” on any task.'); } };
+  b.querySelector('#q-ok').onclick = async () => { await db.kvSet(g.key, true); if (kind === 'reminders') { await db.kvSet('remindVia', 'shortcut'); remindersSheet(); } else { closeSheet(); toast('Ready. Use “Send to another app” on any task.'); } };
 }
 
 async function apps() {
@@ -193,12 +205,16 @@ async function apps() {
 
 async function aiSheet() {
   const a = (await db.kvGet('ai')) || { provider: 'openrouter', key: '', model: '' };
-  const b = openSheet('AI coach', `<p>Uses your own key, so there is no subscription to Proa. OpenRouter has free models. Claude is billed per use and is separate from your Claude plan.</p>
+  const b = openSheet('AI coach', `<p><b>Your Claude plan, with no key.</b> Type a question in the Coach tab. Proa copies it with your task list and opens Claude. You paste it there, then bring the answer back, and Proa offers the changes for you to accept.</p>
+    <p class="hint">In Claude, choose ${MODEL} as the model. High effort gives more careful answers, but it uses up your limits faster than Medium.</p>
+    <p class="hint">Claude also leaves up to 3 ideas on your home screen each morning, once your private backup is connected.</p>
+    <details ${a.key ? 'open' : ''}><summary>Answers right inside Proa instead</summary>
+    <p class="hint">This way needs a key. Anthropic doesn’t let other apps use a Claude plan directly, and its keys are billed per use. OpenRouter has some free models.</p>
     <div class="field"><label for="i-p">Service</label><select id="i-p">${Object.values(PROVIDERS).map((p) => `<option value="${p.id}" ${p.id === a.provider ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select><p class="hint" id="i-h"></p></div>
     <div class="field"><label for="i-k">Key</label><input id="i-k" type="password" autocomplete="off" value="${esc(a.key)}"></div>
     <div class="field"><label for="i-m">Model</label><select id="i-m"></select><button class="ghost sm" id="i-l" style="margin-top:8px">Load the list of models</button></div>
-    <details><summary>See exactly what gets sent</summary><p class="hint">Sent only when you press Send in the coach. Your key stays on this phone.</p><span class="code" style="max-height:260px;overflow:auto">${esc(context('example question'))}</span></details>
-    <div class="foot"><button class="btn" id="i-s">Save</button>${a.key ? '<button class="ghost danger" id="i-x">Turn off</button>' : ''}</div><div class="foot">${BACK}</div>`, 'ai');
+    <details><summary>See exactly what gets sent</summary><p class="hint">Sent only when you press Send in the coach. Your key stays on this device.</p><span class="code" style="max-height:260px;overflow:auto">${esc(context('example question'))}</span></details>
+    <div class="foot"><button class="btn" id="i-s">Save</button>${a.key ? '<button class="ghost danger" id="i-x">Turn off</button>' : ''}</div></details><div class="foot">${BACK}</div>`, 'ai');
   back(b);
   const P = b.querySelector('#i-p'), M = b.querySelector('#i-m'), K = b.querySelector('#i-k');
   const fill = (list, pick) => { M.innerHTML = list.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}${m.free ? ' (free)' : ''}</option>`).join('') || '<option value="">Load the list first</option>'; if (pick) M.value = pick; };

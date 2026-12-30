@@ -8,7 +8,8 @@ This repository holds your Proa data. **Keep it private.**
 | `state/open-tasks.json` | A readable copy of what is open right now | Proa on your phone |
 | `inbox/` | Drop a file here and it becomes a task in Proa | You, a Shortcut, or Claude |
 | `checkups/` | Your Sunday check-ups: what you promised, what happened and why. Kept for good. | Claude or Proa |
-| `coach/suggestions.json` | Ideas from Claude. Proa shows them; nothing changes until you tap. | Claude |
+| `coach/suggestions.json` | Ideas from Claude each morning. Proa shows them; nothing changes until you tap. | Claude |
+| `coach/holidays.json` | CNMI and US holidays for 2027, so the ideas plan around them | Claude |
 | `push/` | What the background assistant needs to reach your phone | Proa and the assistant |
 | `reports/` | A short report every Sunday before noon | The background assistant |
 

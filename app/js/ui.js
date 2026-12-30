@@ -13,6 +13,7 @@ export const tomStr = () => ymd(addDays(new Date(), 1));
 export const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
 export const isPhoneApp = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 export const isIPhone = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+export const isWindows = () => /Windows/.test(navigator.userAgent);
 
 export function dayLabel(s) {
   if (!s) return 'No day';

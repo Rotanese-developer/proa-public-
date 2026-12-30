@@ -40,7 +40,7 @@ test('AI coach: streams an answer, shows its suggestions, and changes nothing wi
     return route.fulfill({ status: 200, headers: { ...h, 'content-type': 'text/event-stream' }, body: say.map((c) => `data: ${JSON.stringify({ choices: [{ delta: { content: c } }] })}\n\n`).join('') + 'data: [DONE]\n\n' });
   });
   await p.add('Essay today');
-  await p.page.click('#b-set'); await p.page.click('[data-o=ai]'); await p.page.fill('#i-k', 'sk-or-secret');
+  await p.page.click('#b-set'); await p.page.click('[data-o=ai]'); await p.page.click('text=Answers right inside Proa instead'); await p.page.fill('#i-k', 'sk-or-secret');
   await p.page.evaluate(() => { document.querySelector('#i-m').innerHTML = '<option value="x/y:free">x</option>'; }); await p.page.click('#i-s'); await p.wait(200); await p.page.click('#sh-x');
   await p.page.click('.tabs [data-go=coach]'); await p.page.fill('#coin', 'How do I start my essay?'); await p.page.click('#cof .btn');
   await until(async () => /Start with the title/.test(await p.page.locator('#co-log').innerText()), 'an answer');

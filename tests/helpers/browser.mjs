@@ -10,12 +10,12 @@ const opened = [];
 /** Closes every browser a test left open, also after a failure. */
 export const closeAll = async () => { for (const f of opened.splice(0)) await f(); };
 
-export async function phone({ time = '2026-12-22T09:05:00+10:00', width = 390, height = 844, dark = false, github, onboard = true, sw = false, base = '/proa/' } = {}) {
+export async function phone({ time = '2026-12-22T09:05:00+10:00', width = 390, height = 844, dark = false, github, onboard = true, sw = false, base = '/proa/', laptop = false } = {}) {
   const { server, url } = await serve(0, { base });
   opened.push(() => { server.close(); server.closeAllConnections(); });
   const browser = await pw.chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
   opened.push(() => browser.close());
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, timezoneId: 'Pacific/Guam', locale: 'en-US', colorScheme: dark ? 'dark' : 'light', serviceWorkers: sw ? 'allow' : 'block', permissions: ['clipboard-read', 'clipboard-write'] });
+  const context = await browser.newContext({ viewport: { width, height }, ...(laptop ? { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0' } : { deviceScaleFactor: 2, isMobile: true, hasTouch: true }), timezoneId: 'Pacific/Guam', locale: 'en-US', colorScheme: dark ? 'dark' : 'light', serviceWorkers: sw ? 'allow' : 'block', permissions: ['clipboard-read', 'clipboard-write'] });
   if (github) await github.attach(context);
   const page = await context.newPage(), errors = [];
   page.on('pageerror', (e) => errors.push('page: ' + e.message));

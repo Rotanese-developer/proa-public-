@@ -1,7 +1,8 @@
 // The coach. Three layers, so it always has something useful to say:
 //   1. built in: works from your real list with no internet and no key
-//   2. AI: uses your own key (Claude, Gemini, OpenRouter or DeepSeek) when you are online
-//   3. background: Claude can leave ideas in your private repository; you see them here
+//   2. Claude: takes your question to the Claude app on your own plan and brings the answer back,
+//      so there is no key to buy. (An AI key still works for answers right inside Proa.)
+//   3. background: Claude leaves ideas in your private repository each morning; you see them here
 //
 // The AI can suggest changes but never makes them. You tap Apply, or nothing happens.
 
@@ -12,14 +13,19 @@ import { pushed, stage, blockerCounts } from './core/rules.js';
 import { blockerLabel } from './core/blockers.js';
 import { recent } from './core/checkup.js';
 import { streamChat, PROVIDERS } from './core/llm.js';
-import { $, esc, toast, pl, dayLabel, nowMin, copyText } from './ui.js';
+import { $, esc, toast, pl, dayLabel, nowMin, closeSheet } from './ui.js';
 import { open, wins, pace, padding, load, pickNext, topBlocker, newTask, setDate, complete, lighten } from './actions.js';
 import { startFocus } from './focus.js';
 import { askWhy } from './why.js';
+import { openHandoff } from './handoff.js';
 
 let ai = null, busy = null, shown = 30;
+let asked = null; // a question taken to Claude, still waiting for its answer
+let offer = null; // the time of the answer whose changes are still waiting for a yes or no
 export const aiReady = () => !!(ai?.key && ai?.model) && navigator.onLine;
-export async function loadAi() { ai = (await db.kvGet('ai')) || null; }
+/** Claude can be asked, through your own plan or a key. Both need internet. */
+export const canAsk = () => navigator.onLine;
+export async function loadAi() { ai = (await db.kvGet('ai')) || null; asked = (await db.kvGet('asked')) || null; offer = (await db.kvGet('offer')) || null; }
 
 const CHIPS = [['now', 'What should I do right now?'], ['check', 'Check up on me'], ['plan', 'Plan my day with me'], ['break', 'Break a task into steps'], ['stuck', "I'm stuck"], ['short', "I'm short on time"], ['week', 'How did my week go?']];
 
@@ -32,6 +38,7 @@ const RULES = `You are the coach inside Proa, a personal task app on the user's 
 - Planning rules (from the smart-schedule skill): add up the hours needed and the hours free before you suggest a layout, and say first if it doesn't fit. Use their real pace if the data has it; otherwise count familiar work as 1.5 times the guess and new work as 2 times. Fill about 70% of the free time and no more than 4 hours of deep work a day. Put the hardest thing in their best hours, finish deadlines a day early, and never cut sleep to make a plan fit.
 - Any plan for a full day or more ends with a bad-day version: the smallest day that still counts, about 20 minutes.
 - If they fell behind, skip, don't stack: plan only from now on, with a lighter load. If they are overwhelmed, give one action to do right now and what can wait, nothing else.
+- A task with "deadline": true is DUE on its date and time. Never move those. To plan the work, add a separate task named "Work on: <its title>" on an earlier day, or update that one if it is already on the list.
 - If the day is too full, protect must-dos, deadlines and events, and name which flexible tasks to move and to when.
 - A task postponed often is usually too big, unclear, unpleasant or badly timed. Fix that; don't push willpower. Build on their own words about what blocks them.
 - Direct but kind: say the truth once, plainly, then help with one fix. No guilt, no hype.
@@ -75,12 +82,47 @@ const okDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && 
 const okTime = (s) => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 const str = (s, n = 200) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : '');
 
-/** Splits a reply into its words and its suggested changes. Anything malformed is dropped. */
+/**
+ * A deadline's date is when it is due. If a suggestion puts it earlier, that is a plan to work on it,
+ * so it becomes its own "Work on" task (or moves the one that exists) and the due date stays.
+ */
+function keepDue(c) {
+  const t = c.do === 'update' && getT(c.id);
+  if (!t || !t.deadline || !t.date || !(okDate(c.date) || okTime(c.time))) return c;
+  const date = okDate(c.date) ? c.date : t.date, time = okTime(c.time) ? c.time : '';
+  if (date > t.date || (date === t.date && (!time || (t.time && time >= t.time)))) return c;
+  const title = `Work on: ${t.title}`, there = open().find((x) => x.title === title);
+  return there ? { ...c, id: there.id } : { ...c, do: 'add', title, date };
+}
+
+const active = (id) => { const t = getT(id); return t && !t.done && !t.gone ? t : null; };
+/** Can this suggestion change something right now? */
+function usable(c) {
+  if (!c || typeof c !== 'object') return false;
+  if (c.do === 'add') return !!str(c.title);
+  if (!active(c.id)) return false;
+  if (c.do === 'steps') return Array.isArray(c.steps) && c.steps.some((s) => str(s));
+  return c.do === 'update' && (Object.keys(fields(c)).length > 0 || c.must_do === true);
+}
+
+/**
+ * Splits a reply into its words and its suggested changes. `left` counts suggestions that can't be
+ * used, and is -1 when the list itself is broken, so the screen can say so.
+ */
 export function readReply(text) {
-  const m = text.match(/```proa\s*([\s\S]*?)(?:```|$)/);
-  let changes = [];
-  if (m) try { const j = JSON.parse(m[1]); changes = (Array.isArray(j) ? j : [j]).filter((c) => c && (c.do === 'add' ? str(c.title) : getT(c.id)) && ['add', 'update', 'steps'].includes(c.do)).slice(0, 12); } catch { /* unfinished or broken: show the words only */ }
-  return { words: text.replace(/```proa[\s\S]*?(?:```|$)/, '').trim(), changes };
+  // The normal form is a ```proa block. Text copied out of another app can lose that label, the
+  // fences or the straight quotes, so a list that begins with {"do": is also accepted.
+  let found = [...text.matchAll(/```proa\s*([\s\S]*?)(?:```|$)/g)];
+  if (!found.length) found = [text.match(/```\w*\s*(\[\s*\{\s*["“”]do["“”][\s\S]*?)```/) || text.match(/(?:^|\n)(?:proa[ \t]*\n)?\s*(\[\s*\{\s*["“”]do["“”][\s\S]*\])\s*$/)].filter(Boolean);
+  const parse = (s) => { try { return JSON.parse(s); } catch { return null; } }, all = [];
+  let broken = false;
+  for (const m of found) {
+    text = text.replace(m[0], () => '');
+    const j = parse(m[1]) || parse(m[1].replace(/[“”]/g, '"'));
+    if (j) all.push(...(Array.isArray(j) ? j : [j])); else broken = true;
+  }
+  const good = all.filter(usable).slice(0, 12);
+  return { words: text.trim(), changes: good.map(keepDue), left: broken ? -1 : all.length - good.length };
 }
 function fields(c) {
   const f = {};
@@ -93,12 +135,16 @@ function fields(c) {
 }
 export function describe(c) {
   if (c.do === 'steps') return `Add ${pl((c.steps || []).length, 'step')} to “${getT(c.id)?.title}”`;
-  const f = fields(c), bits = [f.date && dayLabel(f.date), f.time && fmtTime(f.time), f.est && fmtDur(f.est), f.firstStep && `start: ${f.firstStep}`, f.cue, c.must_do && 'must-do'].filter(Boolean).join(', ');
+  const f = fields(c), bits = [f.date && (c.do === 'update' && getT(c.id)?.deadline ? 'due ' : '') + dayLabel(f.date), f.time && fmtTime(f.time), f.est && fmtDur(f.est), f.firstStep && `start: ${f.firstStep}`, f.cue, c.must_do && 'must-do'].filter(Boolean).join(', ');
   return c.do === 'add' ? `Add “${str(c.title)}”${bits ? ` (${bits})` : ''}` : `“${getT(c.id)?.title}” → ${bits || 'no change'}`;
 }
+/** Makes the changes and returns how many could still be made. */
 export function apply(changes) {
+  let n = 0;
   batch(() => {
     for (const c of changes) {
+      if (!usable(c)) continue; // the task was finished or removed since the suggestion
+      n++;
       const f = fields(c);
       if (c.do === 'add') { const t = newTask({ title: str(c.title), ...f }); if (c.must_do && t.date) patch(t.id, { must: t.date }, 'planned'); continue; }
       const t = getT(c.id);
@@ -110,17 +156,30 @@ export function apply(changes) {
       patch(c.id, { ...rest, ...(rest.time ? { snooze: null } : {}), ...(c.must_do === true && day ? { must: day } : {}) }, 'planned', { from: 'coach' });
     }
   });
+  return n;
 }
+export const applied = (n) => (n ? 'Applied.' : 'Nothing changed. That task is no longer on your list.');
 
 // ---- the screen --------------------------------------------------------------------------
 
 export function renderCoach() {
-  $('#co-status').textContent = aiReady() ? `AI on (${PROVIDERS[ai.provider]?.short || ''}). It suggests, you decide.` : ai?.key && !navigator.onLine ? 'Offline: using the built-in coach' : 'Built-in coach. Turn on AI in Settings.';
+  $('#co-status').textContent = aiReady() ? `AI on (${PROVIDERS[ai.provider]?.short || ''}). It suggests, you decide.` : navigator.onLine ? 'Type anything to ask Claude on your own plan. No key needed.' : 'Offline: the buttons below still work';
+  renderWait();
   $('#co-chips').innerHTML = CHIPS.map(([k, l]) => `<button class="chip" data-chip="${k}">${esc(l)}</button>`).join('');
   $('#co-log').innerHTML = '';
   $('#co-old').classList.toggle('hide', S.chat.length <= shown);
   if (!S.chat.length) bubble('a', 'I work from your real tasks, times and history, not general tips. Tap a button above or tell me what is going on.');
-  for (const m of S.chat.slice(-shown)) bubble(m.r, m.r === 'a' ? readReply(m.c).words || 'Suggested changes.' : m.c);
+  for (const m of S.chat.slice(-shown)) {
+    const b = bubble(m.r, m.r === 'a' ? readReply(m.c).words || 'Suggested changes.' : m.c);
+    if (offer && m.r === 'a' && m.at === offer) fillAnswer(b, m.c);
+  }
+}
+function renderWait() {
+  $('#co-wait').classList.toggle('hide', !asked);
+  $('#co-wait').innerHTML = asked ? `<p><b>Waiting for Claude’s answer</b><br>${esc(asked.q)}</p><div class="foot"><button class="btn">Bring it back</button><button class="ghost">Never mind</button></div>` : '';
+  if (!asked) return;
+  $('#co-wait .btn').onclick = () => askClaude(asked.q, true);
+  $('#co-wait .ghost').onclick = () => { asked = null; db.kvSet('asked', undefined); renderWait(); };
 }
 function bubble(who, text, buttons) {
   const el = document.createElement('div');
@@ -147,11 +206,12 @@ const reply = (text, buttons) => { bubble('a', text, buttons); addChat('a', text
 /** Go to the coach and ask. Used by buttons all over the app. */
 export function askAbout(text) { document.dispatchEvent(new CustomEvent('proa:go', { detail: 'coach' })); ask(text); }
 
-export async function ask(text) {
+/** `quick` is set for the ready-made buttons, which the built-in coach can answer by itself. */
+export async function ask(text, quick = false) {
   if (!text) return;
   bubble('u', text);
   addChat('u', text);
-  if (!aiReady()) { builtIn(text); return; }
+  if (!aiReady()) { if (quick || !navigator.onLine) builtIn(text); else askClaude(text); return; }
   busy?.abort();
   const ctl = (busy = new AbortController());
   const b = bubble('a', 'Thinking…');
@@ -163,21 +223,70 @@ export async function ask(text) {
     if (r.stop === 'stopped') { b.words.textContent = '(stopped)'; return; }
     const full = r.text.trim();
     if (!full) { b.words.textContent = 'The AI gave no answer to that. Try asking it another way.'; return; }
-    const { words, changes } = readReply(full);
-    b.words.textContent = words || 'Here is what I would change:';
-    if (changes.length) {
-      const what = document.createElement('div');
-      what.className = 'said';
-      what.textContent = changes.map(describe).join('\n');
-      b.words.after(what);
-      setButtons(b.el, [[changes.length === 1 ? 'Apply this change' : `Apply ${changes.length} changes`, () => { apply(changes); setButtons(b.el, []); toast('Applied.'); }], ['No thanks', () => setButtons(b.el, [])]]);
-    }
-    addChat('a', full);
-    b.el.scrollIntoView({ block: 'end' });
+    showAnswer(b, full);
   } catch (e) {
     b.words.textContent = e.message || 'Something went wrong reaching the AI.';
     if (e.kind === 'network' || e.kind === 'busy') builtIn(text);
   } finally { if (busy === ctl) busy = null; }
+}
+
+/** Shows a finished answer, offers its changes, and keeps it in the chat history. */
+function showAnswer(b, full) {
+  addChat('a', full);
+  setOffer(S.chat.at(-1).at);
+  fillAnswer(b, full);
+  b.el.scrollIntoView({ block: 'end' });
+}
+/** The answer whose changes are still waiting for a yes or no. Kept, so the buttons survive closing Proa. */
+function setOffer(at) { offer = at; db.kvSet('offer', at || undefined); }
+function fillAnswer(b, full) {
+  const { words, changes, left } = readReply(full);
+  const line = (cls, text) => { const el = document.createElement('div'); el.className = cls; el.textContent = text; b.el.append(el); };
+  b.words.textContent = words || (changes.length ? 'Here is what I would change:' : 'Suggested changes.');
+  if (changes.length) line('said', changes.map((c) => '• ' + describe(c)).join('\n'));
+  if (left) line('hint', left < 0 ? 'Proa could not read the list of changes. Ask Claude to send the proa block again.' : `${pl(left, 'suggestion')} ${left === 1 ? 'was' : 'were'} left out: the task isn’t open any more, or the change wasn’t clear.`);
+  if (!changes.length) return;
+  const close = () => { setOffer(null); setButtons(b.el, []); };
+  setButtons(b.el, [[changes.length === 1 ? 'Apply this change' : `Apply ${changes.length} changes`, () => { const n = apply(changes); close(); toast(applied(n)); }], ['No thanks', close]]);
+}
+
+// ---- asking Claude on your own plan ------------------------------------------------------------
+
+const FROM_PROA = 'This message comes from Proa, my task app.';
+
+/** Everything Claude needs, in one message you can paste. */
+export function claudeText(question) {
+  const before = S.chat.filter((m) => m.r !== 'n').slice(-7, -1).map((m) => `${m.r === 'u' ? 'Me' : 'Coach'}: ${(m.r === 'a' ? readReply(m.c).words : m.c).slice(0, 500)}`).join('\n');
+  return `${FROM_PROA} Please be its coach and answer my question at the end.
+
+${RULES}
+
+I will copy your whole answer back into Proa, which reads that block. Answer here in the chat: no files, artifacts, reminders or other tools.
+
+App data right now:
+${context(question)}
+${before ? `\nWhat we said just before:\n${before}\n` : ''}
+My question: ${question}`;
+}
+
+/** `back`: you already asked, so the sheet opens where you paste the answer. */
+export async function askClaude(question, back = false) {
+  asked = { q: question, at: Date.now() };
+  openHandoff({ title: 'Ask Claude', quote: question, text: claudeText(question), onAnswer: takeAnswer, back });
+  renderWait();
+  await db.kvSet('asked', asked); // so the question is still here if the phone closes Proa meanwhile
+}
+function takeAnswer(text) {
+  if (text.startsWith(FROM_PROA)) return 'That is still your question. Copy Claude’s answer first, then come back.';
+  if (!/\s/.test(text)) return 'That doesn’t look like Claude’s answer. Tap the copy button under the whole answer, then try again.';
+  if (text.length > 40000) return 'That is too long to be one answer. Copy only Claude’s last answer.';
+  if (S.chat.some((m) => m.r === 'a' && m.c === text)) return 'That is an answer you brought back before. Copy the new one in Claude first.';
+  asked = null;
+  db.kvSet('asked', undefined);
+  closeSheet();
+  renderWait();
+  showAnswer(bubble('a', ''), text);
+  return '';
 }
 
 function pickTask(prompt, fn) {
@@ -189,24 +298,25 @@ async function flows() { return import('./flows.js'); }
 
 /** Answers that need no internet. */
 function builtIn(text) {
+  const claude = ['Ask Claude', () => askClaude(text)];
   const n = pickNext(), L = load(todayStr());
   if (/short on time|too much|overwhelm/i.test(text)) {
-    reply(L.over > 0 ? `Today needs about ${fmtDur(L.need)} and you have ${fmtDur(L.free)}. I can slide flexible tasks to tomorrow. Must-dos, deadlines and anything with a time stay.` : `You have ${fmtDur(L.free)} open and today needs about ${fmtDur(L.need)}. It fits. Do the must-dos first.`, L.over > 0 ? [['Move them', lighten]] : null);
+    reply(L.over > 0 ? `Today needs about ${fmtDur(L.need)} and you have ${fmtDur(L.free)}. I can slide flexible tasks to tomorrow. Must-dos, deadlines and anything with a time stay.` : `You have ${fmtDur(L.free)} open and today needs about ${fmtDur(L.need)}. It fits. Do the must-dos first.`, [...(L.over > 0 ? [['Move them', lighten]] : []), claude]);
   } else if (/week/i.test(text)) {
     let w = 0, f = 0, p = 0;
     for (let i = 0; i < 7; i++) { const d = S.days[ymd(addDays(new Date(), -i))]; if (d) { w += d.wins.length; f += d.focus; p += d.planned ? 1 : 0; } }
     const b = topBlocker(), pc = pace();
-    reply(`Last 7 days:\n- ${pl(w, 'thing')} finished\n- ${fmtDur(f)} of focus time\n- ${pl(p, 'day')} planned ahead${b ? `\n- What got in the way most: ${b.l.toLowerCase()}. ${b.tip}` : ''}${pc ? `\n- Things take about ${pc.r.toFixed(1)}× your guess` : ''}`, [['Open the check-up', async () => (await flows()).weeklyFlow()]]);
+    reply(`Last 7 days:\n- ${pl(w, 'thing')} finished\n- ${fmtDur(f)} of focus time\n- ${pl(p, 'day')} planned ahead${b ? `\n- What got in the way most: ${b.l.toLowerCase()}. ${b.tip}` : ''}${pc ? `\n- Things take about ${pc.r.toFixed(1)}× your guess` : ''}`, [['Open the check-up', async () => (await flows()).weeklyFlow()], claude]);
   } else if (/plan/i.test(text)) {
     reply('Opening the planner: leftovers, fixed times, up to 3 must-dos, how long they take, and your first move.');
     flows().then((f) => f.planFlow());
   } else if (/stuck|putting (this|it) off|moving on|get moving/i.test(text)) {
     pickTask('Which task?', (t) => askWhy(t.id));
   } else if (/right now|should i do|next/i.test(text)) {
-    if (!n) { reply('Nothing is due today. Pull one thing from Later, or rest.'); return; }
-    reply(`Do “${n.title}” now.${n.est ? ` It should take about ${fmtDur(n.est * padding())}.` : ''}\n${n.firstStep ? 'First step: ' + n.firstStep : 'It has no first step yet. Pick something you can do in 5 minutes, like opening the file.'}`, [['Start focus', () => startFocus(n.id)], ["It's done", () => complete(n.id)]]);
+    if (!n) { reply('Nothing is due today. Pull one thing from Later, or rest.', [claude]); return; }
+    reply(`Do “${n.title}” now.${n.est ? ` It should take about ${fmtDur(n.est * padding())}.` : ''}\n${n.firstStep ? 'First step: ' + n.firstStep : 'It has no first step yet. Pick something you can do in 5 minutes, like opening the file.'}`, [['Start focus', () => startFocus(n.id)], ["It's done", () => complete(n.id)], claude]);
   } else {
-    reply(`${ai?.key ? 'The AI needs internet, and you are offline.' : 'I can only answer the questions above without AI.'} Tap one of the buttons, or take this question to Claude.`, [['Copy for Claude', () => copyText(`${text}\n\nHere is my task list from Proa:\n${context(text)}`, 'Copied. Paste it into Claude.')]]);
+    reply('That one needs Claude, and you are offline. Your question is saved here. Tap a button above for an answer that works without internet.', [claude]);
   }
 }
 
@@ -217,9 +327,9 @@ export function setupCoach() {
     const label = CHIPS.find((c) => c[0] === k)[1];
     if (k === 'check') { if (aiReady()) ask('Check up on me. Go through what I said I would do, one thing at a time, and don\'t let me off with a vague reason.'); else (await flows()).weeklyFlow(); }
     else if (k === 'stuck') { bubble('u', label); pickTask('Which task?', (t) => askWhy(t.id)); }
-    else if (k === 'break') { bubble('u', label); pickTask('Which task?', async (t) => (aiReady() ? ask(`Break "${t.title}" into small steps and suggest adding them to the task.`) : (await flows()).editSheet(t.id))); }
+    else if (k === 'break') { bubble('u', label); pickTask('Which task?', async (t) => (canAsk() ? ask(`Break "${t.title}" into small steps and suggest adding them to the task.`) : (await flows()).editSheet(t.id))); }
     else if (k === 'plan' && aiReady()) ask(nowMin() >= 17 * 60 ? 'Help me plan tomorrow. Suggest up to 3 must-dos with times.' : 'Help me plan the rest of today. Suggest up to 3 must-dos with times.');
-    else ask(label);
+    else ask(label, true);
   };
   $('#cof').addEventListener('submit', (e) => { e.preventDefault(); const v = $('#coin').value.trim(); $('#coin').value = ''; ask(v); });
   $('#coin').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#cof').requestSubmit(); } });
@@ -235,7 +345,7 @@ export async function loadIdeas() {
     const j = raw && raw !== seen ? JSON.parse(raw) : null;
     ideas = j && {
       raw, note: str(j.note, 400), written: str(j.written, 20),
-      list: (Array.isArray(j.suggestions) ? j.suggestions : []).filter((s) => s && getT(s.task) && !getT(s.task).done && !getT(s.task).gone && s.set).slice(0, 3).map((s) => ({ why: str(s.why, 300), change: { do: 'update', id: s.task, ...s.set } })),
+      list: (Array.isArray(j.suggestions) ? j.suggestions : []).filter((s) => s && getT(s.task) && !getT(s.task).done && !getT(s.task).gone && s.set).slice(0, 3).map((s) => ({ why: str(s.why, 300), change: keepDue({ ...s.set, do: 'update', id: s.task }) })),
     };
     if (ideas && !ideas.note && !ideas.list.length) ideas = null;
   } catch { ideas = null; }

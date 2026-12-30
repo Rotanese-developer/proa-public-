@@ -11,7 +11,7 @@ import { open, byTime, wins, pace, load, newTask, setDate, release, complete, ch
 import { askWhy } from './why.js';
 import { startFocus } from './focus.js';
 import { openSend } from './send.js';
-import { askAbout, aiReady } from './coach.js';
+import { askAbout, canAsk } from './coach.js';
 
 const FIRST_STEPS = ['Open the file or page I need', 'Get out everything I need', 'Write one rough sentence', 'Read just one page'];
 
@@ -313,7 +313,7 @@ function finishCheckup(rec, key) {
     const promises = open().filter((t) => t.week === key).slice(0, 3).map((t) => ({ id: t.id, title: t.title, date: t.date, time: t.time || null, firstStep: t.firstStep || '', ifThen: t.cue || '' }));
     saveWeekly(key, { done: true, by: 'proa', at: Date.now(), items: items.map(({ question, ...i }) => i), habits: out.habits, promises, feedback: say, note: rec.note });
   });
-  const b = openSheet('Your week, straight', `${say.map((x, i) => `<p class="${i ? '' : 'ask'}">${esc(x)}</p>`).join('')}<div class="foot"><button class="btn" id="k-ok">Got it</button></div>${aiReady() ? '<div class="foot"><button class="ghost" id="k-ai">Talk it through with the coach</button></div>' : ''}`, 'checked');
+  const b = openSheet('Your week, straight', `${say.map((x, i) => `<p class="${i ? '' : 'ask'}">${esc(x)}</p>`).join('')}<div class="foot"><button class="btn" id="k-ok">Got it</button></div>${canAsk() ? '<div class="foot"><button class="ghost" id="k-ai">Talk it through with the coach</button></div>' : ''}`, 'checked');
   b.querySelector('#k-ok').onclick = closeSheet;
   if (b.querySelector('#k-ai')) b.querySelector('#k-ai').onclick = () => { closeSheet(); askAbout('I just finished my Sunday check-up. Look at it in the app data. Ask me one question about the thing that keeps not happening, then help me fix it.'); };
 }

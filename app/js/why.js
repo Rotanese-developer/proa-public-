@@ -9,7 +9,7 @@ import { blocker, suggestOrder, patternLine, question } from './core/blockers.js
 import { openSheet, closeSheet, esc, toast, dayLabel, tomStr, nowMin, pl } from './ui.js';
 import { release, setDate } from './actions.js';
 import { startFocus } from './focus.js';
-import { aiReady, askAbout } from './coach.js';
+import { canAsk, askAbout } from './coach.js';
 
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const hist = (id) => S.history.get(id) || [];
@@ -43,7 +43,7 @@ function askOne(id, k) {
     ${q.last ? `<p class="said">Last time you said: “${esc(q.last)}”</p>` : ''}
     <textarea id="w-a" rows="3" aria-label="Your answer" placeholder="${esc(q.ph)}"></textarea>
     <div class="foot"><button class="ghost" id="w-back">Back</button><button class="btn" id="w-next">Next</button></div>
-    ${aiReady() ? '<div class="foot"><button class="ghost" id="w-ai">Think it through with the coach</button></div>' : ''}`, 'why');
+    ${canAsk() ? '<div class="foot"><button class="ghost" id="w-ai">Think it through with the coach</button></div>' : ''}`, 'why');
   b.querySelector('#w-back').onclick = () => askWhy(id);
   if (b.querySelector('#w-ai')) b.querySelector('#w-ai').onclick = () => {
     closeSheet();

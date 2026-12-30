@@ -12,7 +12,7 @@ import { askWhy, askDecide, reviewWish } from './why.js';
 import { startFocus, setupFocus } from './focus.js';
 import { editSheet, planFlow, wrapFlow, weeklyFlow, taskHistory } from './flows.js';
 import { settings, welcome } from './settings.js';
-import { renderCoach, setupCoach, loadAi, loadIdeas, currentIdeas, closeIdeas, describe, apply } from './coach.js';
+import { renderCoach, setupCoach, loadAi, loadIdeas, currentIdeas, closeIdeas, describe, apply, applied } from './coach.js';
 import { startSync, schedule, onStatus, status } from './sync.js';
 import { checkAlerts } from './push.js';
 import { sendReminders, remindersBehind } from './send.js';
@@ -238,8 +238,8 @@ const ACTIONS = {
   plan: () => planFlow(todayStr()), 'plan-tomorrow': () => planFlow(tomStr()), 'plan-day': (_, b) => planFlow(b.dataset.d), wrap: wrapFlow, weekly: weeklyFlow, lighten: () => act.lighten(),
   'to-stuck': () => $('#h-stuck')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 'all-stuck': () => { showAllStuck = true; draw(); }, day: (_, b) => { upDay = b.dataset.d; draw(); },
   example: (_, b) => { $('#capin').value = b.dataset.x; preview(); $('#capin').focus(); },
-  settings, reminders: async () => { await sendReminders(); behind = 0; draw(); },
-  idea: (_, b) => { const s = currentIdeas().list[+b.dataset.i]; apply([s.change]); currentIdeas().list.splice(+b.dataset.i, 1); if (!currentIdeas().list.length) closeIdeas(); draw(); toast('Applied.'); }, 'ideas-done': closeIdeas, 'checkup-apply': applyCheckup, 'checkup-skip': closeCheckup,
+  settings, reminders: () => sendReminders(),
+  idea: (_, b) => { const s = currentIdeas().list[+b.dataset.i]; const n = apply([s.change]); currentIdeas().list.splice(+b.dataset.i, 1); if (!currentIdeas().list.length) closeIdeas(); draw(); toast(applied(n)); }, 'ideas-done': closeIdeas, 'checkup-apply': applyCheckup, 'checkup-skip': closeCheckup,
   update: () => waiting?.postMessage('update'),
 };
 document.addEventListener('click', (e) => {
@@ -264,6 +264,7 @@ addEventListener('keydown', (e) => {
 });
 $('#capin').addEventListener('input', preview);
 $('#capf').addEventListener('submit', (e) => { e.preventDefault(); const v = $('#capin').value.trim(); if (v) capture(v); });
+document.addEventListener('proa:reminders', () => { behind = 0; draw(); });
 document.addEventListener('proa:draw', draw);
 document.addEventListener('proa:go', (e) => go(e.detail));
 document.addEventListener('proa:capture', (e) => { const lines = e.detail.split('\n').map((x) => x.trim()).filter(Boolean); go('today'); $('#capin').value = lines.join(' ').slice(0, 300); preview(); $('#capin').focus(); });

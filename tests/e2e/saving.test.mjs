@@ -40,7 +40,8 @@ test('saved on GitHub, but the answer got lost: no copy is made and nothing is m
   const { gh, p } = await ready(); let lose = true;
   await p.context.route('https://api.github.com/**/git/refs/heads/main', async (r) => { if (r.request().method() === 'PATCH' && lose) { lose = false; gh.handle('PATCH', new URL(r.request().url()).pathname, r.request().headers(), r.request().postData()); return r.abort('connectionreset'); } return r.fallback(); });
   await p.add('Lost answer');
-  await until(async () => { await p.wait(5000); return (await status(p)).state === 'ok' && (await status(p)).waiting === 0; }, 'settled', 40);
+  // Look for the change itself first: right after typing, the status still shows the save before it.
+  await until(async () => { await p.wait(5000); return has(gh, 'Lost answer') && (await status(p)).state === 'ok' && (await status(p)).waiting === 0; }, 'settled', 40);
   const lines = [...gh.files.keys()].filter((f) => f.startsWith('events/')).flatMap((f) => gh.read(f).trim().split('\n')).map((l) => JSON.parse(l).id);
   assert.equal(new Set(lines).size, lines.length, 'no line twice'); assert.ok(has(gh, 'Lost answer'));
 });

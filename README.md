@@ -44,8 +44,10 @@ Both repositories must belong to the same account. You type the private one's na
 | Text message | Yes, with phone signal | Yes |
 | Email | Waits in Mail's Outbox | Yes |
 | Backup to GitHub | Waits, then sends when Proa is open and online | Yes |
-| Alerts from the background assistant | No. Use Apple Reminders | Yes |
-| AI coach | No | Yes |
+| Alerts from the background assistant | No. Use Apple Reminders | Yes, but GitHub often starts it hours late. Use Apple Reminders for deadlines |
+| Asking Claude (your Claude plan, no key) | The question waits | Yes |
+| Claude's morning ideas | Shows the last ones | Yes, with the private backup connected |
+| Claude adding alerts to Apple Reminders | No. The alerts it added still ring | Yes, on the iPhone |
 
 ## Proa's rules
 
@@ -85,7 +87,8 @@ app/                     the app that goes on your phone
   js/why.js              "What's in the way?" and "Should this stay active?"
   js/flows.js            edit, plan, wrap-up, Sunday check-up, history
   js/focus.js            the focus timer
-  js/coach.js            built-in coach and AI coach
+  js/coach.js            built-in coach, asking Claude, and reading the answers
+  js/handoff.js          copies text for the Claude app and brings the answer back
   js/send.js             Reminders, Calendar, Notes, messages, email
   js/push.js             turning alerts on and off
   js/settings.js         settings and setup guides
@@ -138,14 +141,15 @@ npm run e2e      # the full app in a phone-sized browser (needs Playwright)
 
 ## Privacy and safety
 
-- Your GitHub token and AI key stay in the phone's storage. They're never uploaded or included in a backup.
+- Proa never signs in to Claude. It copies your question and task list, and you paste them into Claude yourself. Claude sees only what you paste.
+- Your GitHub token, and an AI key if you add one, stay in the phone's storage. They're never uploaded or included in a backup.
 - The token can only open your private repository. If you lose your phone, delete the token on GitHub and it stops working right away.
 - Tasks in the private repository are private but not encrypted, because the assistant has to read them. Don't put passwords or ID numbers in tasks.
 - Every page under `YOUR-USERNAME.github.io` counts as the same website to a browser. Don't add outside scripts to your other pages there.
-- The assistant uses about 1,350 of the 2,000 free GitHub minutes a month.
+- If GitHub started the assistant every time it is scheduled, it would use about 1,350 of the 2,000 free GitHub minutes a month. In December 2026 it started only 3 or 4 times a day, so it used far less.
 
 ## Checks
 
-`npm test` covers the rules, history, alerts and message encryption, including the worked example from RFC 8291. `npm run e2e` covers the app itself: offline use, two phones syncing, saves that collide, hostile inbox text and the AI coach. Not covered: a real iPhone, the real GitHub and Apple's push service. Test those yourself with **Send a test alert**.
+`npm test` covers the rules, history, alerts and message encryption, including the worked example from RFC 8291. `npm run e2e` covers the app itself: offline use, two phones syncing, saves that collide, hostile inbox text, and taking a question to Claude and back. Not covered: a real iPhone, the Claude app itself, Apple Reminders and Apple's push service. Test those yourself with **Send a test alert**.
 
 MIT License. Proa is an original app. It isn't connected to Superlist, Apple or Anthropic, and it uses none of their code or artwork.
