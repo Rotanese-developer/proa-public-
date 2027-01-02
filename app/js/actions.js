@@ -1,15 +1,16 @@
 // Things you can do to a task, and the small calculations the screens share.
 
 import { S, saveTask, patch, getT, letGo, bringBack, addWin, removeWin, newFields, uid, clone, batch, todayStr } from './store.js';
-import { ymd, parseYmd, addDays, toMin, fmtDur, nextDate } from './core/parse.js';
+import { ymd, parseYmd, addDays, toMin, fmtDur, nextDate, monthDay } from './core/parse.js';
 import { isOpen, stage, blockerCounts } from './core/rules.js';
+import { fallsOn, pastEvents, current } from './core/day.js';
 import { blockerLabel, TIPS } from './core/blockers.js';
 import { toast, pl, dayLabel, nowMin } from './ui.js';
 import { askWhy, askDecide } from './why.js';
 
 // ---- looking things up ---------------------------------------------------------
 
-export const open = () => S.tasks.filter(isOpen);
+export const open = () => { const now = new Date(); return S.tasks.filter(isOpen).map((t) => current(t, now)); };
 export const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99') || (a.created || 0) - (b.created || 0);
 export const wins = (d) => S.days[d]?.wins || [];
 
@@ -26,7 +27,7 @@ export const padding = () => { const p = pace(); return p ? Math.max(1, Math.min
 export function load(date) {
   const s = toMin(S.settings.start), e = toMin(S.settings.end), isToday = date === todayStr();
   const from = isToday ? Math.max(s, nowMin()) : s;
-  const items = open().filter((t) => t.date === date);
+  const items = open().filter((t) => t.date === date || (!isToday && fallsOn(t, date)));
   let fixed = 0;
   for (const t of items) if (t.kind === 'event' && t.time) { const a = toMin(t.time); fixed += Math.max(0, Math.min(a + (t.est || 60), e) - Math.max(a, from)); }
   const free = Math.max(0, e - from - fixed);
@@ -62,6 +63,19 @@ export function topBlocker() {
 }
 
 // ---- doing things -----------------------------------------------------------------
+
+/** Are there events from earlier days still to tidy? */
+export const untidy = () => pastEvents(S.tasks, new Date()).length > 0;
+/**
+ * Tidies events from earlier days: repeating ones move to their next day, single ones go to the history.
+ * They are not counted as wins. Only call it when this device has the newest changes, or it could
+ * overwrite something you moved on the other one. Until then the screens use `current()`.
+ */
+export function tidyEvents() {
+  const list = pastEvents(S.tasks, new Date());
+  if (list.length) batch(() => { for (const c of list) patch(c.id, c.set, c.action); });
+  return list.length;
+}
 
 export function newTask(p, defaultDate = null) {
   const { ...rest } = p;
@@ -105,7 +119,7 @@ export function complete(id) {
   const undo = () => batch(() => { removeWin(win); saveTask({ ...clone(getT(id)), ...prev, doneAt: null }, 'undone'); });
   if (prev.repeat) {
     const date = nextDate(prev);
-    patch(id, { date, snooze: null, snoozes: 0, short: 0, moved: 0, base: 0, answer: null, actual: 0, must: null, ack: null, steps: (prev.steps || []).map((s) => ({ ...s, done: false })) }, 'done');
+    patch(id, { date, ...(prev.repeat === 'monthly' ? { dom: monthDay(prev) } : {}), snooze: null, snoozes: 0, short: 0, moved: 0, base: 0, answer: null, actual: 0, must: null, ack: null, steps: (prev.steps || []).map((s) => ({ ...s, done: false })) }, 'done');
     toast(`Done. Next one: ${dayLabel(date).toLowerCase()}.`, undo);
   } else {
     patch(id, { done: true, doneAt: Date.now() }, 'done');

@@ -2,6 +2,7 @@
 // No screen or network code here, so every rule can be tested.
 
 import { ymd, parseYmd, addDays, toMin } from './parse.js';
+import { isOver, current } from './day.js';
 
 /** Default settings. Everything here can be changed in Settings. */
 export const DEFAULTS = {
@@ -83,10 +84,10 @@ const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99') || (a.cr
 export function sections(state, now) {
   const s = { ...DEFAULTS, ...state.settings };
   const today = ymd(now);
-  const open = state.tasks.filter(isOpen);
+  const open = state.tasks.filter(isOpen).map((t) => current(t, now));
   const rank = (t) => (t.must === today ? 0 : t.urgent ? 1 : t.deadline ? 2 : 3);
 
-  const due = open.filter((t) => t.date === today).sort((a, b) => rank(a) - rank(b) || byTime(a, b));
+  const due = open.filter((t) => t.date === today && !isOver(t, now)).sort((a, b) => rank(a) - rank(b) || byTime(a, b));
 
   const overdue = open.filter((t) => t.kind !== 'event' && t.date && t.date < today);
   const stalled = open.filter((t) => t.kind !== 'event' && !(t.date && t.date <= today) && !t.quiet && stage(t, s));

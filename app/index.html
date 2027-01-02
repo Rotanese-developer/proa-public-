@@ -18,6 +18,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <script src="js/theme-boot.js"></script>
   <link rel="stylesheet" href="css/app.css">
   <script type="module" src="js/main.js"></script>
 </head>
@@ -28,6 +29,10 @@
         <div class="wrap">
           <div class="toprow">
             <p id="t-date" class="eyebrow">Today</p>
+            <span class="icons">
+            <button id="b-find" class="icon" aria-label="Search everything">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l5 5" /></svg>
+            </button>
             <button id="b-set" class="icon" aria-label="Settings">
               <svg
                 width="22"
@@ -44,6 +49,7 @@
                 />
               </svg>
             </button>
+            </span>
           </div>
           <h1 id="t-hello">Today</h1>
           <div class="strip" aria-hidden="true">

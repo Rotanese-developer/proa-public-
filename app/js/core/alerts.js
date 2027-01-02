@@ -2,7 +2,8 @@
 // Used in three places: the background assistant (sends them), the phone app (shows
 // what is coming up) and the Apple Reminders hand-off (for alerts with no internet).
 
-import { ymd, parseYmd, addDays, toMin, fromMin, fmtTime, nextDate } from './parse.js';
+import { ymd, parseYmd, addDays, toMin, fromMin, fmtTime } from './parse.js';
+import { after } from './day.js';
 import { DEFAULTS, isOpen, stage, sections, wrapDue, weekKey } from './rules.js';
 import { patternLine } from './blockers.js';
 
@@ -38,7 +39,7 @@ function occurrences(t, first, last) {
   for (let i = 0; i < 400 && d <= last; i++) {
     if (d >= first) out.push(d);
     if (!t.repeat) break;
-    d = nextDate({ ...t, date: d }, parseYmd(d));
+    d = after(t, d);
   }
   return out;
 }
@@ -57,7 +58,7 @@ export function taskAlerts(state, fromMs, toMs) {
       const url = `#/t/${t.id}`;
       const add = (slot, ms, title, body, until) => {
         const when = intoWindow(ms, thing, s);
-        out.push({ key: `${slot}:${t.id}:${day}:${t.time || ''}`, slot, id: t.id, at: when, thing, until: Math.max(until, when + 60 * MIN), title, body, url, urgent: true });
+        out.push({ key: `${slot}:${t.id}:${day}:${t.time || ''}`, slot, id: t.id, at: when, thing, until: thing && slot !== 'time' ? Math.min(Math.max(until, when + 60 * MIN), thing + 10 * MIN) : Math.max(until, when + 60 * MIN), title, body, url, urgent: true, name: t.title, clock: t.time });
       };
       // An evening-before alert must name the day, or "8 AM" would be read as today.
       const label = (ms) => (ymd(new Date(intoWindow(ms, thing, s))) < day ? 'tomorrow ' : '') + fmtTime(t.time);
@@ -107,9 +108,9 @@ export function dailyAlerts(state, now) {
   } else if (stuckOne) {
     const decide = stage(stuckOne, s) === 'decide';
     add('midday', s.middayAt, decide ? `Keep it or let it go? ${stuckOne.title}` : `What's in the way of “${stuckOne.title}”?`,
-      decide ? 'Today, later, or drop it. Any answer is a good answer.' : patternLine(stuckOne, state.history.get(stuckOne.id)), `#/t/${stuckOne.id}/why`, at(day, '16:00'));
+      decide ? 'Today, later, or drop it. Any answer is a good answer.' : patternLine(stuckOne, state.history.get(stuckOne.id)), `#/t/${stuckOne.id}/why`, at(day, '14:30'));
   } else if (next) {
-    add('midday', s.middayAt, `Next: ${next.title}`, start(next) || 'Pick a first step that takes 5 minutes.', `#/t/${next.id}`, at(day, '16:00'));
+    add('midday', s.middayAt, `Next: ${next.title}`, start(next) || 'Pick a first step that takes 5 minutes.', `#/t/${next.id}`, at(day, '14:30'));
   }
 
   // Claude asks at noon. This is only the safety net, five hours later, if that was missed.
@@ -135,7 +136,9 @@ export function dueAlerts(state, now, sent = {}, aheadMin = 12) {
   const all = [...taskAlerts(state, t - 4 * 3600000, t + aheadMin * MIN), ...dailyAlerts(state, now)];
   const ready = all.filter((a) => a.at <= t + aheadMin * MIN && a.until > t && !sent[a.key]);
   // If one task has two alerts ready (for example after a missed run), only the later one is useful.
-  return ready.filter((a, i) => !(a.id && ready.some((b, j) => j !== i && b.id === a.id && (b.at > a.at || (b.at === a.at && j > i)))));
+  return ready.filter((a, i) => !(a.id && ready.some((b, j) => j !== i && b.id === a.id && (b.at > a.at || (b.at === a.at && j > i)))))
+    // GitHub often starts the assistant late. "9:20 AM: Essay" arriving at 11:10 would look like a mistake, so say what is true now.
+    .map((a) => (a.slot === 'time' && t - a.thing > 20 * MIN ? { ...a, title: `Still to do: ${a.name}`, body: `It was set for ${fmtTime(a.clock)}. Start it, or give it a new time.` } : a));
 }
 
 /** Many alerts at once become one, so your phone does not buzz six times. */

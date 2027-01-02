@@ -10,7 +10,7 @@ const CLAUDE = 'https://claude.ai/new';
 export const MODEL = 'Sonnet 5.6'; // the model suggested for the coach; it is only named on the screens
 
 /** Copies during the tap itself. The iPhone only allows it then, and Claude opens straight after. */
-function copyNow(text) {
+export function copyNow(text) {
   const box = document.createElement('textarea');
   box.value = text;
   box.readOnly = true;

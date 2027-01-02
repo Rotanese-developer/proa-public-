@@ -47,6 +47,9 @@ Both repositories must belong to the same account. You type the private one's na
 | Alerts from the background assistant | No. Use Apple Reminders | Yes, but GitHub often starts it hours late. Use Apple Reminders for deadlines |
 | Asking Claude (your Claude plan, no key) | The question waits | Yes |
 | Claude's morning ideas | Shows the last ones | Yes, with the private backup connected |
+| Themes, timeline, search, holidays already downloaded | Yes | Yes |
+| Opening a task in Google, Mindloft, YouTube, Amazon and other apps | No | Yes |
+| Bringing in Google Calendar and Gmail through Claude | The request waits | Yes, if they are connected to your Claude |
 | Claude adding alerts to Apple Reminders | No. The alerts it added still ring | Yes, on the iPhone |
 
 ## Proa's rules
@@ -59,11 +62,20 @@ Both repositories must belong to the same account. You type the private one's na
 | Daily check-ins | At most 3: 6:30 AM list, 12:30 PM nudge, 8:00 PM wrap-up |
 | Put off 2 times | One question about what's in the way, then one change |
 | Put off 4 times | Today, a later day, keep quietly, or let it go |
+| An event that is over | Leaves Due today. The next day it goes to the history, or to its next date if it repeats |
 | Wrap-up | Every 2 days |
 | Sunday check-up | 12:00 PM, with Claude or in Proa. One reminder at 5 PM if it was missed |
 | Purchases and videos | After 14 days, then every 32 days |
 
 A 10-minute snooze doesn't count as putting something off until you've done it 3 times. You can change all of this in Settings.
+
+## Themes
+
+Gear → **Theme**: Match my device, Light, Dark, Midnight, or your own. Your own theme is JSON with a `name`, a `mode` (`light` or `dark`) and hex `colors`. `bg`, `surface`, `text` and `accent` are needed, and Proa works out the rest. Mindloft themes work as they are. Only colors are accepted, so a pasted theme can't change how Proa works.
+
+```json
+{ "name": "Ocean", "mode": "dark", "colors": { "bg": "#001122", "surface": "#112233", "text": "#ffffff", "accent": "#ffd60a" } }
+```
 
 ## The Sunday check-up
 

@@ -9,7 +9,9 @@ import { esc, toast, openSheet, closeSheet, sheetKind, copyText, dayLabel, isPho
 import { connect, disconnect, syncNow, checkSaving, status, onStatus, DATA_REPO } from './sync.js';
 import { canPush, turnOn, turnOff, sendTest } from './push.js';
 import { sendReminders, remindersVia, saveFile } from './send.js';
-import { loadAi, context } from './coach.js';
+import { loadAi, context, bringIn } from './coach.js';
+import { themeSheet, currentName } from './theme.js';
+import { APPS } from './core/links.js';
 import { MODEL } from './handoff.js';
 import { archive } from './flows.js';
 
@@ -20,17 +22,18 @@ export async function settings() {
   const s = S.settings;
   const item = (k, l, d, v) => `<button class="set" data-o="${k}"><span>${l}<small>${esc(d)}</small></span><i>${esc(v || '')} ›</i></button>`;
   const b = openSheet('Settings', `
+    ${item('theme', 'Theme', 'Light, Dark, Midnight, or your own colors', currentName())}
     ${item('day', 'Your day and alert hours', `Day ${fmtTime(s.start)} to ${fmtTime(s.end)}. Alerts ${fmtTime(s.alertFrom)} to ${fmtTime(s.alertTo)}.`)}
     ${item('github', 'Private backup and sync', gh ? `${gh.owner}/${gh.repo}. ${status.waiting ? pl(status.waiting, 'change') + ' waiting.' : status.at ? 'Saved ' + ago(status.at) + '.' : ''}` : 'Not connected. Your tasks are only on this phone.', gh ? 'On' : 'Off')}
     ${item('alerts', 'Alerts when Proa is closed', alerts?.on ? 'Can arrive hours late. For deadlines, also use Alerts with no internet.' : 'Deadlines, urgent things, must-dos and anything with a time.', alerts?.on ? 'On' : 'Off')}
     ${item('reminders', 'Alerts with no internet', sc ? 'Through Apple Reminders. Tap to update them.' : 'Your iPhone keeps the alerts itself, so they ring on time.', sc ? 'On' : 'Off')}
     ${item('upcoming', 'What will be sent next', 'See every alert before it happens')}
     ${item('ai', 'AI coach', ai?.key ? `${PROVIDERS[ai.provider]?.name}. Your own key.` : 'Uses your Claude plan. No key to buy.', 'On')}
-    ${item('apps', 'Connect other apps', 'Email, Apple Notes, Mindloft, Claude, the share sheet')}
+    ${item('apps', 'Connect other apps', 'Google, Mindloft, YouTube, shopping, maps, calls and more')}
     ${item('history', 'History', 'Everything finished or let go. Nothing is ever deleted.')}
     ${item('backup', 'Backup and restore', `${pl(eventCount(), 'entry', 'entries')} in your history. Also brings in your tasks from the first Proa.`)}
-    <p class="hint" style="margin-top:16px">Proa 2. Works offline. No tracking and no ads.</p>`, 'settings');
-  const go = { day: daySheet, github: githubSheet, alerts: alertsSheet, reminders: remindersSheet, upcoming, ai: aiSheet, apps, history: archive, backup };
+    <p class="hint" style="margin-top:16px">Proa 2.1. Works offline. No tracking and no ads.</p>`, 'settings');
+  const go = { theme: () => themeSheet(settings), day: daySheet, github: githubSheet, alerts: alertsSheet, reminders: remindersSheet, upcoming, ai: aiSheet, apps, history: archive, backup };
   b.onclick = (e) => { const k = e.target.closest('[data-o]')?.dataset.o; if (k) go[k](); };
 }
 const back = (b) => { const x = b.querySelector('#s-back'); if (x) x.onclick = settings; };
@@ -84,7 +87,7 @@ async function githubSheet() {
   const link = `https://github.com/settings/personal-access-tokens/new?name=Proa&description=${encodeURIComponent('Lets Proa on my phone save to my private repository')}&contents=write${owner ? '&target_name=' + encodeURIComponent(owner) : ''}`;
   const b = openSheet('Private backup and sync', c ? `<div class="tot" id="g-st"></div><p class="hint" style="margin-top:10px">${esc(c.owner)}/${esc(c.repo)}, private. Changes made offline wait here and go up by themselves next time Proa is open with internet.</p>
       <ul class="guide" id="g-res" role="status" hidden></ul>
-      <div class="foot"><button class="btn" id="g-now">Save now</button><button class="ghost" id="g-check">Check saving</button></div><div class="foot"><button class="ghost" id="g-new">Change the token</button><button class="ghost danger" id="g-off">Disconnect</button></div><div class="foot">${BACK}</div>` : form(), 'github');
+      <div class="foot"><button class="btn" id="g-now">Save now</button><button class="ghost" id="g-check">Check saving</button></div><div class="foot"><button class="ghost" id="g-new">Change the token</button><button class="ghost danger" id="g-off">Disconnect</button></div><div class="foot"><button class="ghost" id="g-end">Token ends: ${c.ends === 'never' ? 'never' : c.ends ? dayLabel(c.ends) : 'not set'}</button></div><div class="foot">${BACK}</div>` : form(), 'github');
   back(b);
   function form() {
     return `<p>Proa saves every change to a private GitHub repository that only you can open. That is also what lets your background assistant work while Proa is closed.</p>
@@ -92,12 +95,14 @@ async function githubSheet() {
       <li><a href="${esc(link)}" target="_blank" rel="noopener">Make a token</a>. Under Repository access choose <b>Only select repositories</b> and pick only <b>${DATA_REPO}</b>. Under Permissions, <b>Contents</b> should say <b>Read and write</b>. Leave everything else alone.</li><li>Copy the token and paste it here.</li></ol>
       <div class="field two"><div><label class="lbl" for="g-o">GitHub username</label><input id="g-o" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(owner)}"></div><div><label class="lbl" for="g-r">Repository</label><input id="g-r" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(c?.repo || DATA_REPO)}"></div></div>
       <div class="field"><label for="g-t">Token</label><input id="g-t" type="password" autocomplete="off" placeholder="github_pat_…"></div>
+      <div class="field"><label for="g-e">The day the token ends (GitHub shows it)</label><input id="g-e" type="date"></div>
+      <p class="hint">Proa warns you 10 days before, so saving never stops by surprise. You can also add it later.</p>
       <p class="hint">The token stays on this phone. It is never part of a backup and can only open that one repository.</p>
       <div class="foot">${BACK}<button class="btn" id="g-go">Connect</button></div>`;
   }
   const wire = () => {
     b.querySelector('#g-go').onclick = async (e) => {
-      const cfg = { owner: b.querySelector('#g-o').value.trim(), repo: b.querySelector('#g-r').value.trim(), token: b.querySelector('#g-t').value.trim() };
+      const cfg = { owner: b.querySelector('#g-o').value.trim(), repo: b.querySelector('#g-r').value.trim(), token: b.querySelector('#g-t').value.trim(), ends: b.querySelector('#g-e').value };
       if (!cfg.owner || !cfg.repo || !cfg.token) { toast('Fill in all three.'); return; }
       e.target.disabled = true; e.target.textContent = 'Checking…';
       try { await connect(cfg); if (status.state === 'error') throw new Error(status.text); if (sheetKind() === 'github') settings(); toast('Connected. Your tasks are backed up.'); }
@@ -116,7 +121,22 @@ async function githubSheet() {
     btn.disabled = false; btn.textContent = 'Check saving';
   };
   b.querySelector('#g-new').onclick = () => { b.innerHTML = form(); back(b); wire(); };
+  b.querySelector('#g-end').onclick = tokenEnds;
   b.querySelector('#g-off').onclick = async () => { await disconnect(); settings(); toast('Disconnected. Your tasks are still on this phone and in the repository.'); };
+}
+
+/** GitHub doesn't let a web app see when its token ends, so Proa has to ask. */
+export async function tokenEnds() {
+  const c = await db.kvGet('github');
+  if (!c) { githubSheet(); return; }
+  const b = openSheet('When your token ends', `<p>The token is the key that lets Proa save to your private repository. GitHub gives most keys an end date. Nothing is lost when one ends, but changes wait on this device until you make a new one.</p>
+    <ol class="guide"><li><a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">Open your tokens on GitHub</a>.</li><li>Find the one for Proa. Under its name GitHub says when it expires.</li><li>Put that day here.</li></ol>
+    <div class="field"><label for="k-d">Ends on</label><input id="k-d" type="date" value="${/^\d/.test(c.ends || '') ? esc(c.ends) : ''}"></div>
+    <div class="foot"><button class="ghost" id="k-n">It has no end date</button><button class="btn" id="k-s">Save</button></div><div class="foot"><button class="ghost" id="k-new">I need a new token</button></div>`, 'token');
+  const keep = async (ends, text) => { await db.kvSet('github', { ...(await db.kvGet('github')), ends }); closeSheet(); toast(text); document.dispatchEvent(new CustomEvent('proa:tips')); };
+  b.querySelector('#k-s').onclick = () => { const v = b.querySelector('#k-d').value; if (!v) { toast('Pick the day first.'); return; } keep(v, `Saved. Proa warns you 10 days before ${dayLabel(v)}.`); };
+  b.querySelector('#k-n').onclick = () => keep('never', 'Good. Proa won’t ask again.');
+  b.querySelector('#k-new').onclick = async () => { await githubSheet(); document.querySelector('#g-new')?.click(); };
 }
 
 // ---- alerts --------------------------------------------------------------------------------
@@ -184,8 +204,11 @@ export function shortcutGuide(kind) {
 async function apps() {
   const c = await db.kvGet('github');
   const api = `https://api.github.com/repos/${c?.owner || 'YOUR-USERNAME'}/${c?.repo || DATA_REPO}/contents/inbox/`;
-  const b = openSheet('Connect other apps', `<h3 class="sec">Out of Proa</h3><p class="hint">Open any task and tap “Send to another app”: Reminders, Calendar, Notes, Mindloft, a text message, email or Claude.</p>
-    <h3 class="sec">Into Proa</h3><p>Everything comes in through one door: the <b>inbox</b> folder in your private repository. Anything saved there becomes a task.</p>
+  const b = openSheet('Connect other apps', `<h3 class="sec">Out of Proa</h3><p class="hint">Open any task and tap “Send to another app”. The ones that fit the task come first. Proa can open Mindloft, Claude, email, Apple’s own apps, ${APPS.map((a) => a.name).join(', ')}. No sign-in and nothing to set up.</p>
+    <h3 class="sec">Into Proa</h3><p class="hint">Claude reads your Google account with its own connection and makes a list. You see every item before it is added.</p>
+    <button class="big" data-in="calendar">From Google Calendar<small>Your next 14 days, as events</small></button>
+    <button class="big" data-in="gmail">From Gmail<small>Things in your email that need you to do something</small></button>
+    <h3 class="sec">Other ways in</h3><p>Everything comes in through one door: the <b>inbox</b> folder in your private repository. Anything saved there becomes a task.</p>
     <details><summary>From the share sheet (email, YouTube, Amazon, Safari)</summary><p class="hint">Needs internet when you share. Make this Shortcut once:</p>
       <ol class="guide"><li>Name it <b>Send to Proa</b>. In its details turn on <b>Show in Share Sheet</b>.</li><li>Add <b>Text</b> and put <b>Shortcut Input</b> in it.</li><li>Add <b>Base64 Encode</b>. Set line breaks to <b>None</b>.</li><li>Add <b>Format Date</b> with <b>Current Date</b>, custom format <span class="code">yyyyMMddHHmmss</span></li>
       <li>Add <b>Get Contents of URL</b> with this address, then the formatted date, then .txt<span class="code">${esc(api)}</span></li><li>Method <b>PUT</b>. Header <b>Authorization</b> with the value <b>Bearer</b>, a space, then a token. Make a second token for this, the same way as for Proa.</li><li>Request body <b>JSON</b>: <b>message</b> = Send to Proa, <b>content</b> = the Base64 text.</li></ol></details>
@@ -193,6 +216,7 @@ async function apps() {
     <details><summary>With no internet</summary><p>Copy text in any app, then tap the button below. It becomes a task right here.</p></details>
     <div class="foot"><button class="btn" id="c-paste">Add from the clipboard</button>${BACK}</div>`, 'apps');
   back(b);
+  b.onclick = (e) => { const k = e.target.closest('[data-in]')?.dataset.in; if (k) bringIn(k); };
   b.querySelector('#c-paste').onclick = async () => {
     let t = '';
     try { t = (await navigator.clipboard.readText()).trim(); } catch { toast('iPhone did not allow reading the clipboard. Paste into the Add box instead.'); return; }

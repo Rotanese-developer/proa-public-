@@ -5,8 +5,9 @@ import { S, getT, clone } from './store.js';
 import * as db from './db.js';
 import { ymd, parseYmd, addDays, pad, toMin, fromMin, fmtTime } from './core/parse.js';
 import { reminderList } from './core/alerts.js';
-import { openSheet, closeSheet, esc, toast, copyText, dayLabel, isWindows } from './ui.js';
-import { openHandoff } from './handoff.js';
+import { appsFor, mindloftUrl } from './core/links.js';
+import { openSheet, closeSheet, esc, toast, copyText, dayLabel, isWindows, isIPhone } from './ui.js';
+import { openHandoff, copyNow } from './handoff.js';
 
 const one = (s, max = 200) => String(s || '').replace(/[|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const stamp = (ms) => { const d = new Date(ms); return `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -84,21 +85,28 @@ export async function saveFile(name, text, type) {
 
 // ---- the "Send to" sheet ----------------------------------------------------------------
 
+/** Your own Mindloft lives beside Proa on the same address. */
+export const mindloftHome = () => (location.hostname.endsWith('.github.io') ? location.origin : 'https://rotanese-developer.github.io') + '/Mindloft/';
+
 export function openSend(id) {
-  const t = clone(getT(id)), text = asText(t);
+  const t = clone(getT(id)), text = asText(t), win = isWindows();
+  const { first, all } = appsFor(t, { iphone: isIPhone(), windows: win, tz: S.settings.tz });
   const opt = (k, l, d) => `<button class="big" data-s="${k}">${l}<small>${d}</small></button>`;
+  // Web addresses open beside Proa. Links like tel: go straight to the phone's own app.
+  const link = (a) => (a.href ? `<a class="big" data-app="${a.id}" href="${esc(a.href)}"${a.href.startsWith('https:') ? ' target="_blank" rel="noopener noreferrer"' : ''}>${a.name}<small>${a.hint}</small></a>` : `<div class="big off" aria-disabled="true">${a.name}<small>${a.needs}.</small></div>`);
+  const groups = [...new Set(all.map((a) => a.group))];
   const b = openSheet('Send to another app', `<h3 class="fq">${esc(t.title)}</h3>
-    <p class="lbl" style="margin-top:14px">Works with no internet</p>
-    ${isWindows() ? '<p class="hint">Apple Reminders, Apple Notes and text messages work from Proa on your iPhone.</p>' : ''}
-    ${isWindows() ? '' : opt('rem', 'Apple Reminders', 'Sends all your alerts for the next 14 days, this one included')}
-    ${opt('cal', 'Apple Calendar', 'Adds it as an event with two alarms')}
-    ${isWindows() ? '' : opt('note', 'Apple Notes', 'Adds it to your “Proa” note')}
-    ${opt('mind', 'Mindloft', 'Copies it, ready to paste into a note')}
-    ${isWindows() ? '' : opt('sms', 'Text message', 'Needs phone signal, not internet. Your normal text price applies')}
-    ${opt('air', 'AirDrop and more', 'Opens the iPhone share sheet')}
-    <p class="lbl" style="margin-top:18px">Sends when you are back online</p>
+    ${first.length ? `<p class="lbl" style="margin-top:14px">Likely to help with this one</p>${first.map(link).join('')}` : ''}
+    <p class="lbl" style="margin-top:14px">Your apps</p>
+    <a class="big" data-s="mind" href="${esc(mindloftUrl(t, mindloftHome()))}" target="_blank" rel="noopener noreferrer">Mindloft<small>Opens a new note with this in it. Also copied, in case it opens without your notes</small></a>
+    ${opt('claude', 'Claude', 'Copies the task and opens Claude')}
     ${opt('mail', 'Email', 'Opens a draft. If you are offline, Mail keeps it in the Outbox')}
-    ${opt('claude', 'Claude', 'Copies the task and opens Claude')}`, 'send');
+    <p class="lbl" style="margin-top:18px">Works with no internet</p>
+    ${win ? '<p class="hint">Apple Reminders, Apple Notes and text messages work from Proa on your iPhone.</p>' : opt('rem', 'Apple Reminders', 'Sends all your alerts for the next 14 days, this one included')}
+    ${opt('cal', win ? 'Calendar file' : 'Apple Calendar', 'Adds it as an event with two alarms')}
+    ${win ? '' : opt('note', 'Apple Notes', 'Adds it to your “Proa” note') + opt('sms', 'Text message', 'Needs phone signal, not internet. Your normal text price applies')}
+    ${opt('air', win ? 'Share' : 'AirDrop and more', win ? 'Opens the Windows share window, or copies it' : 'Opens the iPhone share sheet')}
+    <details><summary>All other apps (${all.length})</summary><p class="hint">These need internet. Proa only opens the app with this task filled in. You decide what happens there.</p>${groups.map((g) => `<p class="lbl" style="margin-top:14px">${g}</p>${all.filter((a) => a.group === g).map(link).join('')}`).join('')}</details>`, 'send');
   b.onclick = async (e) => {
     const k = e.target.closest('[data-s]')?.dataset.s;
     if (!k) return;
@@ -109,7 +117,7 @@ export function openSend(id) {
       closeSheet();
     }
     if (k === 'cal') { if (!t.date) { toast('Give it a day first.'); return; } saveFile('proa-event.ics', buildIcs([t]), 'text/calendar'); }
-    if (k === 'mind') { if (await copyText(text, null)) { closeSheet(); toast('Copied. Open Mindloft and paste it into a note.'); } }
+    if (k === 'mind') { copyNow(text); toast('Also copied. If Mindloft opens without your notes, open it from its own icon and paste.'); }
     if (k === 'sms') location.href = 'sms:&body=' + encodeURIComponent(text);
     if (k === 'mail') location.href = `mailto:?subject=${encodeURIComponent(t.title)}&body=${encodeURIComponent(text)}`;
     if (k === 'air') { if (navigator.share) navigator.share({ title: t.title, text }).catch(() => {}); else copyText(text); }

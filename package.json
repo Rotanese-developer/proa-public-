@@ -1,6 +1,6 @@
 {
   "name": "proa",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "description": "Proa: a personal follow-through assistant. Works offline on an iPhone Home Screen. No dependencies.",

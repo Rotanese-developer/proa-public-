@@ -118,7 +118,8 @@ export async function syncOnce(gh) {
   let tree = null, files = null;
   const load = async () => { if (!files) ({ tree, files } = await gh.files(head)); };
 
-  if (head !== st.head) {
+  // `v` makes a device that updated Proa look once at files the older version skipped.
+  if (head !== st.head || st.v !== 2) {
     await load();
     const incoming = [];
     // History files first, ten at a time, so a new phone catches up quickly.
@@ -133,6 +134,7 @@ export async function syncOnce(gh) {
       else if (/^inbox\/[^/]+$/.test(path) && !/readme|\.gitkeep/i.test(path)) incoming.push(...parseInbox(path, await gh.text(sha), S.tasks));
       else if (isCheckupPath(path)) incoming.push(...parseCheckup(path, await gh.text(sha)));
       else if (path === 'coach/suggestions.json') await db.kvSet('coach', await gh.text(sha));
+      else if (path === 'coach/holidays.json') await db.kvSet('holidays', await gh.text(sha));
       else if (path === 'push/vapid.json' || path === 'push/health.json') await db.kvSet(path, JSON.parse(await gh.text(sha)));
       else continue;
       st.known[path] = sha;
@@ -166,7 +168,7 @@ export async function syncOnce(gh) {
     for (const [path, content] of entries) if (extra.get(path) === content) extra.delete(path);
     await db.kvSet('extra', [...extra]);
   }
-  st.head = head;
+  st.head = head; st.v = 2;
   await db.kvSet('sync', st);
   return { sent: waiting.length };
 }

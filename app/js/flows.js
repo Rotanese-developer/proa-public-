@@ -1,5 +1,7 @@
 // The longer screens: editing a task, planning, wrap-up, the Sunday review and history.
 
+import { clashText } from './timeline.js';
+import { isOver } from './core/day.js';
 import { S, getT, saveTask, patch, saveDay, saveWeekly, bringBack, clone, batch, todayStr } from './store.js';
 import { ymd, parseYmd, addDays, parseQuick, fmtTime, fmtDur } from './core/parse.js';
 import { weekKey, stage, pushed, isWish, nextReview } from './core/rules.js';
@@ -100,7 +102,7 @@ export function editSheet(id) {
     saveTask(n, later ? 'postponed' : 'edited');
     return later;
   };
-  f('#e-save').onclick = () => { const later = save(); closeSheet(); if (!(later && checkIn(id))) toast('Saved.'); };
+  f('#e-save').onclick = () => { const later = save(); closeSheet(); const c = getT(id)?.time && clashText(getT(id).date).find((x) => x.ids.includes(id)); if (!(later && checkIn(id))) toast(getT(id)?.kind === 'event' && !getT(id).repeat && isOver(getT(id), new Date()) ? 'Saved. That time has passed, so the event counts as over.' : c ? `Saved. ${c.text}` : 'Saved.'); };
   f('#e-focus').onclick = () => { save(); closeSheet(); startFocus(id); };
   f('#e-stuck').onclick = () => { save(); askWhy(id); };
   f('#e-ask').onclick = () => { save(); closeSheet(); askAbout(`Help me get moving on "${getT(id).title}".`); };
@@ -320,7 +322,7 @@ function finishCheckup(rec, key) {
 
 // ---- history ---------------------------------------------------------------------------
 
-const WORDS = { created: 'Added', edited: 'Changed', planned: 'Planned', postponed: 'Put off', snoozed: 'Snoozed', answered: 'You looked at what was in the way', decided: 'Decided', done: 'Finished', undone: 'Undone', letgo: 'Let go', restored: 'Brought back', focused: 'Focused', reviewed: 'Reviewed' };
+const WORDS = { created: 'Added', edited: 'Changed', planned: 'Planned', postponed: 'Put off', snoozed: 'Snoozed', answered: 'You looked at what was in the way', decided: 'Decided', done: 'Finished', undone: 'Undone', letgo: 'Let go', restored: 'Brought back', focused: 'Focused', reviewed: 'Reviewed', repeated: 'Moved to its next day', ended: 'Event is over' };
 export function taskHistory(id) {
   const t = getT(id), h = [...(S.history.get(id) || [])].reverse();
   const line = (e) => {
@@ -331,16 +333,16 @@ export function taskHistory(id) {
     return `<li><b>${WORDS[e.a] || e.a}</b>${bits.length ? esc(bits.join(' · ')) + '<br>' : ''}<small>${new Date(e.ts).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small></li>`;
   };
   const b = openSheet('History', `<h3 class="fq">${esc(t.title)}</h3><ul class="tl">${h.map(line).join('')}</ul><div class="foot">${t.gone ? '<button class="btn" id="h-back">Bring it back</button>' : '<button class="ghost" id="h-open">Open the task</button>'}</div>`, 'history');
-  if (t.gone) b.querySelector('#h-back').onclick = () => { bringBack(id); closeSheet(); toast('Brought back.'); };
+  if (t.gone) b.querySelector('#h-back').onclick = () => { bringBack(id); closeSheet(); const ev = getT(id).kind === 'event' && getT(id).date < todayStr(); if (ev) patch(id, { date: null }, 'planned'); toast(ev ? 'Brought back. It is under Later, because its day has passed.' : 'Brought back.'); };
   else b.querySelector('#h-open').onclick = () => (t.done ? closeSheet() : editSheet(id));
 }
 /** Everything finished or let go. Nothing in Proa is ever deleted. */
 export function archive() {
-  const b = openSheet('History', '<input id="a-q" type="search" placeholder="Search everything" aria-label="Search everything"><div id="a-l"></div>', 'archive');
+  const b = openSheet('History', '<input id="a-q" type="search" placeholder="Search tasks" aria-label="Search tasks"><div id="a-l"></div>', 'archive');
   const draw = () => {
     const q = b.querySelector('#a-q').value.trim().toLowerCase();
     const items = S.tasks.filter((t) => (q ? (t.title + ' ' + (t.notes || '') + ' ' + (t.tags || []).join(' ')).toLowerCase().includes(q) : t.done || t.gone)).sort((x, y) => (y.doneAt || y.gone?.at || y.created || 0) - (x.doneAt || x.gone?.at || x.created || 0)).slice(0, 100);
-    b.querySelector('#a-l').innerHTML = items.length ? `<ul class="tl">${items.map((t) => `<li><button class="rmain" data-h="${esc(t.id)}" style="width:100%"><span class="rt">${esc(t.title)}</span><span class="rm">${t.gone ? 'let go' : t.done ? 'finished ' + dayLabel(ymd(new Date(t.doneAt || t.created))).toLowerCase() : 'open'}</span></button></li>`).join('')}</ul>` : '<p class="empty">Nothing found.</p>';
+    b.querySelector('#a-l').innerHTML = items.length ? `<ul class="tl">${items.map((t) => `<li><button class="rmain" data-h="${esc(t.id)}" style="width:100%"><span class="rt">${esc(t.title)}</span><span class="rm">${t.gone ? 'let go' : t.done ? (t.kind === 'event' ? 'over ' : 'finished ') + dayLabel(ymd(new Date(t.doneAt || t.created))).toLowerCase() : 'open'}</span></button></li>`).join('')}</ul>` : '<p class="empty">Nothing found.</p>';
   };
   draw();
   b.querySelector('#a-q').oninput = draw;

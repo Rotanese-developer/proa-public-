@@ -42,6 +42,14 @@ export function nextWd(name, now) {
   let diff = (i - now.getDay() + 7) % 7;
   return addDays(now, diff);
 }
+/**
+ * The day of the month a monthly thing belongs to. February can push the 31st back to the 28th, so
+ * `dom` remembers the real day. It only counts while the date is the last day of its month.
+ */
+export function monthDay(t) {
+  const d = parseYmd(t.date), day = d.getDate(), last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  return day === last && t.dom > day ? t.dom : day;
+}
 export function nextDate(t, now = new Date()) {
   const today = ymd(now);
   let d = t.date ? parseYmd(t.date) : new Date(now);
@@ -53,7 +61,7 @@ export function nextDate(t, now = new Date()) {
       } while (d.getDay() === 0 || d.getDay() === 6);
     } else if (t.repeat === 'weekly') d = addDays(d, 7);
     else if (t.repeat === 'monthly') {
-      const day = parseYmd(t.date || today).getDate();
+      const day = monthDay({ dom: t.dom, date: t.date || today });
       const n = new Date(d.getFullYear(), d.getMonth() + 1, 1);
       const last = new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate();
       d = new Date(n.getFullYear(), n.getMonth(), Math.min(day, last));
@@ -63,7 +71,8 @@ export function nextDate(t, now = new Date()) {
   while (ymd(d) <= today) step();
   return ymd(d);
 }
-export function parseQuick(raw, now = new Date()) {
+/** `day`: the day you are looking at, used when the text has a time but no day. */
+export function parseQuick(raw, now = new Date(), day = null) {
   let s = ' ' + String(raw).replace(/\s+/g, ' ').trim() + ' ';
   const o = { date: null, time: null, est: null, repeat: null, tags: [], deadline: false, urgent: false, url: null };
   let tonight = false;
@@ -163,7 +172,22 @@ export function parseQuick(raw, now = new Date()) {
   take(new RegExp('\\s' + pre + '(\\d{1,2})/(\\d{1,2})(?:/(\\d{2}|\\d{4}))?(?=\\s)', 'i'), (m) =>
     md(+m[1] - 1, +m[2], m[3]),
   );
-  take(/\s(?:at\s|@|by\s|due\s)?(\d{1,2})(?::([0-5]\d))?(?:\s?(am|pm|a\.m\.|p\.m\.)|([ap]))(?=\s)/i, (m) => {
+  // A range, like "9:20-10:20am" or "9am to 11:30am", is a start and a length.
+  const H = '(0?[1-9]|1[0-2])', to = '\\s?(?:-|–|—|to|until)\\s?', pre0 = '\\s(?:from\\s|at\\s|by\\s|due\\s)?';
+  take(new RegExp(pre0 + H + '(?::([0-5]\\d))?\\s?(am|pm)?' + to + H + '(?::([0-5]\\d))?\\s?(am|pm)(?=\\s)', 'i'), (m) => {
+    const of = (h, mi, ap) => (+h % 12) * 60 + +(mi || 0) + (/^p/i.test(ap) ? 720 : 0), b = of(m[4], m[5], m[6]);
+    let a = of(m[1], m[2], m[3] || m[6]);
+    if (!m[3] && a >= b) a = (a + 720) % 1440; // "11-1pm" starts in the morning
+    setT(Math.floor(a / 60), a % 60);
+    o.est = b > a ? b - a : b - a + 1440;
+  });
+  // "9:20-10:20" with no am or pm: 1 to 5 means the afternoon.
+  if (!o.time) take(new RegExp(pre0 + H + ':([0-5]\\d)' + to + H + ':([0-5]\\d)(?=\\s)', 'i'), (m) => {
+    const a = (+m[1] < 6 ? +m[1] + 12 : +m[1]) * 60 + +m[2], b = +m[3] * 60 + +m[4];
+    setT(Math.floor(a / 60), a % 60);
+    o.est = (b - a + 1440) % 720 || 720;
+  });
+  if (!o.time) take(/\s(?:at\s|@|by\s|due\s)?(\d{1,2})(?::([0-5]\d))?(?:\s?(am|pm|a\.m\.|p\.m\.)|([ap]))(?=\s)/i, (m) => {
     let h = +m[1] % 12;
     if (/^p/i.test(m[3] || m[4])) h += 12;
     if (+m[1] <= 12 && +m[1] > 0) setT(h, +(m[2] || 0));
@@ -183,7 +207,7 @@ export function parseQuick(raw, now = new Date()) {
   if (tonight && !o.time) setT(20, 0);
   if (o.time && !o.date) {
     const nm = now.getHours() * 60 + now.getMinutes();
-    o.date = ymd(toMin(o.time) > nm ? now : addDays(now, 1));
+    o.date = day || ymd(toMin(o.time) > nm ? now : addDays(now, 1));
   }
   if (o.repeat && !o.date) o.date = ymd(now);
   if (o.repeat === 'weekdays' && o.date) {
